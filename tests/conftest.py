@@ -13,7 +13,6 @@ from httpx import ASGITransport, AsyncClient
 os.environ["API_KEYS"] = "test-key"
 os.environ["GOOGLE_API_KEY"] = ""
 os.environ["TAVILY_API_KEY"] = ""
-os.environ["LANGSMITH_API_KEY"] = ""
 
 from app.config import get_settings  # noqa: E402
 from app.main import create_app  # noqa: E402

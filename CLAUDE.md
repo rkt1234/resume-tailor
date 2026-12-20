@@ -13,6 +13,7 @@ Gemini is the LLM, Tavily does company research.
 - NO PostgreSQL, NO Redis, NO vector DB, NO embeddings, NO Alembic. Storage is IN MEMORY
   (runs lost on restart — accepted). LangGraph uses `InMemorySaver`. Files go to `./artifacts/`.
 - Models: `gemini-2.5-flash` for writer and critic (2.5-pro closed to new users).
+- NO LangSmith (not on the resume, not needed). Phase 7 skips the LangSmith toggle.
 - Proceed without asking for approval; only stop to ask for API keys. One ask at a time.
 
 ## Layout

@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     max_tool_calls: int = 12
 
     artifacts_dir: str = "artifacts"
-    langsmith_api_key: SecretStr = SecretStr("")
 
     log_level: str = "INFO"
 
