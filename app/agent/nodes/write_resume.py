@@ -9,6 +9,7 @@ from app.agent.deps import AgentDeps
 from app.agent.nodes.common import job_block, load_prompt, messages, structured_call
 from app.agent.schemas import (
     AgentState,
+    CompanyContext,
     ConfirmedFact,
     Critique,
     JobAnalysis,
@@ -42,7 +43,9 @@ def sources_block(resume: MasterResume, confirmed: list[ConfirmedFact]) -> str:
     return "\n".join(parts)
 
 
-def job_brief(job: JobAnalysis, matches: list[RequirementMatch]) -> str:
+def job_brief(
+    job: JobAnalysis, matches: list[RequirementMatch], company: CompanyContext | None = None
+) -> str:
     claimable = [m.requirement for m in matches if m.status != "missing"]
     lines = [
         f"Target role: {job.title}" + (f" at {job.company}" if job.company else ""),
@@ -50,6 +53,11 @@ def job_brief(job: JobAnalysis, matches: list[RequirementMatch]) -> str:
         f"ATS keywords: {', '.join(job.keywords)}",
         f"Requirements the candidate has evidence for: {'; '.join(claimable) or 'none'}",
     ]
+    if company is not None:
+        lines.append(
+            "Company context (for framing only, never evidence of the candidate's skills): "
+            f"{company.summary} Known tech: {', '.join(company.tech_hints) or 'unknown'}"
+        )
     return "\n".join(lines)
 
 
@@ -71,7 +79,7 @@ async def write_resume(state: AgentState, deps: AgentDeps) -> AgentState:
     human = "\n\n".join(
         part
         for part in (
-            job_brief(job, state.get("matches", [])),
+            job_brief(job, state.get("matches", []), state.get("company")),
             sources_block(resume, state.get("confirmed", [])),
             feedback_block(state.get("critiques", [])),
             job_block(state["job_text"]),

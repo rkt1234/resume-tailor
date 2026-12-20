@@ -32,11 +32,17 @@ def requirements_prompt(job: JobAnalysis) -> str:
 async def run_tool_loop(
     deps: AgentDeps, tools: list[BaseTool], msgs: list[BaseMessage], max_calls: int
 ) -> tuple[list[BaseMessage], int]:
-    """Let the model call tools until it stops or the budget runs out. Returns (msgs, calls)."""
+    """Let the model call tools until it stops or the budget runs out. Returns (msgs, calls).
+
+    Every requested call counts against the budget, including calls to unknown tools, and the
+    number of model turns is capped too, so a misbehaving model can never loop forever.
+    """
     by_name = {t.name: t for t in tools}
     model = deps.chat("writer").bind_tools(tools)
     calls = 0
-    while calls < max_calls:
+    for _turn in range(max_calls + 1):
+        if calls >= max_calls:
+            break
         ai = await model.ainvoke(msgs)
         if not isinstance(ai, AIMessage) or not ai.tool_calls:
             break
@@ -46,6 +52,7 @@ async def run_tool_loop(
                 result = BUDGET_EXHAUSTED
             elif call["name"] not in by_name:
                 result = f"unknown tool {call['name']}"
+                calls += 1
             else:
                 result = str(await by_name[call["name"]].ainvoke(call["args"]))
                 calls += 1

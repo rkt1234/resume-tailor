@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent.deps import AgentDeps, gemini_chat
 from app.agent.graph import compile_graph, make_serializer
 from app.agent.schemas import MasterResume
+from app.agent.web_search import TavilySearch
 from app.api import health, resumes, runs
 from app.api.errors import install_error_handlers
 from app.config import get_settings
@@ -59,6 +60,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             chat=gemini_chat(settings),
             load_resume=resume_loader(app.state.sessions),
             storage=app.state.storage,
+            web_search=TavilySearch(settings.tavily_api_key.get_secret_value(), app.state.redis)
+            if settings.tavily_api_key.get_secret_value()
+            else None,
         )
         app.state.graph = compile_graph(app.state.deps, checkpointer)
         app.state.runner = Runner(app.state.graph, app.state.sessions, app.state.storage)

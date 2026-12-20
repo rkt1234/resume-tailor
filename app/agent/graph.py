@@ -1,7 +1,8 @@
 """The LangGraph StateGraph.
 
-Phase 2 (linear):  load_inputs -> analyze_job -> match_requirements -> write_resume -> render_pdf
-Later phases add the research branch, clarify_gaps (interrupt) and the critique loop.
+load_inputs -> analyze_job -(should_research)-> [research_company] -> match_requirements
+            -> write_resume -> render_pdf
+Later phases add clarify_gaps (interrupt) and the critique loop.
 thread_id = run_id, so the checkpointer can pause/resume and retry a run.
 """
 
@@ -18,6 +19,7 @@ from app.agent.nodes.analyze_job import analyze_job
 from app.agent.nodes.load_inputs import load_inputs
 from app.agent.nodes.match_requirements import match_requirements
 from app.agent.nodes.render_pdf import render_pdf
+from app.agent.nodes.research_company import research_company, should_research
 from app.agent.nodes.write_resume import write_resume
 from app.agent.schemas import CHECKPOINT_TYPES, AgentState
 from app.log import get_logger
@@ -55,6 +57,7 @@ def _wrap(name: str, fn: NodeFn, deps: AgentDeps) -> Callable[[AgentState], Awai
 NODES: list[tuple[str, NodeFn]] = [
     ("load_inputs", load_inputs),
     ("analyze_job", analyze_job),
+    ("research_company", research_company),
     ("match_requirements", match_requirements),
     ("write_resume", write_resume),
     ("render_pdf", render_pdf),
@@ -68,7 +71,12 @@ def build_graph(deps: AgentDeps) -> StateGraph:
         graph.add_node(name, _wrap(name, fn, deps))  # type: ignore[call-overload]
     graph.add_edge(START, "load_inputs")
     graph.add_edge("load_inputs", "analyze_job")
-    graph.add_edge("analyze_job", "match_requirements")
+    graph.add_conditional_edges(
+        "analyze_job",
+        should_research,
+        {"research": "research_company", "skip": "match_requirements"},
+    )
+    graph.add_edge("research_company", "match_requirements")
     graph.add_edge("match_requirements", "write_resume")
     graph.add_edge("write_resume", "render_pdf")
     graph.add_edge("render_pdf", END)

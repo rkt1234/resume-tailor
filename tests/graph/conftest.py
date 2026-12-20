@@ -37,7 +37,7 @@ RESUME_ID = "resume-1"
 def job_analysis(**overrides: Any) -> JobAnalysis:
     data: dict[str, Any] = {
         "title": "Backend Engineer, GenAI Platform",
-        "company": "Lumen Ledger",
+        "company": "Zentrovale Dynamics",
         "seniority": "mid",
         "must_have": ["Python", "FastAPI", "PostgreSQL", "Kubernetes"],
         "nice_to_have": ["LangGraph"],

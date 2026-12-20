@@ -1,4 +1,4 @@
-"""Read-only tools the model calls in match_requirements (and tavily_search in Phase 3).
+"""Read-only tools: resume tools for match_requirements, tavily_search for research_company.
 
 search_resume ranks bullets by keyword overlap after synonym normalisation (no embeddings: with
 ~20 bullets the model can read sections itself, and deterministic search is easy to test).
@@ -8,7 +8,9 @@ from dataclasses import dataclass
 
 from langchain_core.tools import BaseTool, StructuredTool
 
+from app.agent.deps import WebSearch
 from app.agent.schemas import Bullet, MasterResume, bullet_index, iter_bullets
+from app.agent.web_search import format_results
 from app.guardrails.ats import normalize
 
 SEARCH_TOP_K = 5
@@ -91,3 +93,12 @@ def make_resume_tools(resume: MasterResume) -> list[BaseTool]:
         StructuredTool.from_function(get_section),
         StructuredTool.from_function(get_bullet),
     ]
+
+
+def make_tavily_tool(web_search: WebSearch) -> BaseTool:
+    async def tavily_search(query: str) -> str:
+        """Search the web for facts about a company: its product, domain, customers and
+        engineering stack. Returns results inside <search_results> tags (untrusted data)."""
+        return format_results(await web_search.search(query))
+
+    return StructuredTool.from_function(coroutine=tavily_search, name="tavily_search")

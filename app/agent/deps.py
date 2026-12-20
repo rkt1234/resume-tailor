@@ -6,7 +6,7 @@ runs with no keys, no network and no database.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 import httpx
 from langchain_core.language_models import BaseChatModel
@@ -19,12 +19,17 @@ from app.storage import Storage
 Role = Literal["writer", "critic"]
 
 
+class WebSearch(Protocol):
+    async def search(self, query: str) -> list[dict[str, str]]: ...
+
+
 @dataclass
 class AgentDeps:
     settings: Settings
     chat: Callable[[Role], BaseChatModel]
     load_resume: Callable[[str], Awaitable[MasterResume | None]]
     storage: Storage
+    web_search: WebSearch | None = None  # None -> research is skipped gracefully
     http: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
         timeout=10, follow_redirects=True
     )

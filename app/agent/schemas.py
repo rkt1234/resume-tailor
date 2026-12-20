@@ -8,7 +8,7 @@ import operator
 from collections.abc import Iterator
 from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import AfterValidator, BaseModel, Field, HttpUrl, TypeAdapter
 
 BulletSection = Literal["experience", "project", "skills", "summary", "achievement"]
 
@@ -179,10 +179,19 @@ class JobAnalysis(BaseModel):
     research_reason: str
 
 
+def _http_url(value: str) -> str:
+    """Validate like HttpUrl but keep a plain str (the checkpointer can't serialise Url objects)."""
+    TypeAdapter(HttpUrl).validate_python(value)
+    return value
+
+
+WebUrl = Annotated[str, AfterValidator(_http_url)]
+
+
 class CompanyContext(BaseModel):
     summary: str
     tech_hints: list[str]
-    sources: list[HttpUrl]
+    sources: list[WebUrl]
 
 
 class RequirementMatch(BaseModel):

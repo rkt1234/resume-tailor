@@ -1,9 +1,9 @@
 Backend Engineer, GenAI Platform (fictional sample posting for demos and tests)
-Company: Lumen Ledger (fictional)
+Company: Zentrovale Dynamics (fictional)
 Location: Bengaluru, hybrid
 
 About the team
-Lumen Ledger builds an AI assistant that helps small businesses reconcile invoices and payments.
+Zentrovale Dynamics builds an AI assistant that helps small businesses reconcile invoices and payments.
 Our GenAI Platform team owns the Python services that call large language models, the agent
 workflows that read invoices and bank statements, and the APIs our web and mobile apps use.
 

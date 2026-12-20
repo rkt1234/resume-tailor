@@ -63,3 +63,15 @@ def test_parsed_resume_gets_code_assigned_ids() -> None:
     assert master.projects[0].bullets[0].id == "proj1-b1"
     assert master.achievements[0].id == "ach-1"
     assert master.skills == {"Lang": ["Python"]}
+
+
+def test_company_sources_must_be_http_urls() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from app.agent.schemas import CompanyContext
+
+    ok = CompanyContext(summary="s", tech_hints=[], sources=["https://a.io/x"])
+    assert ok.sources == ["https://a.io/x"]
+    with pytest.raises(ValidationError):
+        CompanyContext(summary="s", tech_hints=[], sources=["javascript:alert(1)"])

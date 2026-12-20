@@ -79,6 +79,16 @@ thread_id = run_id. Postgres checkpointer.
 - Checkpointer serde allowlist = `CHECKPOINT_TYPES` in schemas.py — add new state models there.
 - Header contact order is fixed in code (jsonb loses key order).
 
+## Decisions in Phase 3
+- Tavily via plain httpx (`app/agent/web_search.py`, no tavily SDK); Redis cache 24 h keyed by
+  sha256 of the normalised query. `research_company` = Gemini calling `tavily_search` (max 2,
+  enforced by `run_tool_loop`). Missing key / Tavily error -> continue without research.
+- `run_tool_loop` counts EVERY requested call (unknown tools too) and caps model turns.
+- `CompanyContext.sources` are validated http(s) URLs stored as str (checkpointer can't
+  serialise pydantic Url). Sources not returned by the searches are dropped.
+- Sample postings use fictional company names checked against web search to not exist
+  (Zentrovale Dynamics, Orbequill Systems). Never put a real company in a fake posting.
+
 ## API
 All endpoints except `/health` need `X-API-Key`. Errors: `{"error": {"code": "...", "message": "..."}}`.
 

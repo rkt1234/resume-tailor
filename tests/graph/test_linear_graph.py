@@ -107,3 +107,21 @@ def _fake_render(doc, keywords):  # type: ignore[no-untyped-def]
 
 def test_budget_message_constant() -> None:
     assert "budget" in BUDGET_EXHAUSTED
+
+
+async def test_unknown_tool_calls_count_against_the_budget(
+    model: FakeChatModel, make_deps, monkeypatch
+) -> None:
+    """Regression: a model that keeps calling a tool we don't offer used to loop forever."""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from app.agent.graph import compile_graph, make_serializer
+
+    monkeypatch.setattr("app.agent.nodes.render_pdf.render_to_fit", _fake_render)
+    model.endless_tool_call = tool_call("no_such_tool", {})
+    deps = make_deps(model)
+    deps.settings.max_tool_calls = 5
+    g = compile_graph(deps, InMemorySaver(serde=make_serializer()))
+    final = await g.ainvoke(inputs(), config())
+    assert "5 tool calls" in final["events"][2]
+    assert model.calls.count("chat") == 5
