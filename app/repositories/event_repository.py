@@ -37,6 +37,10 @@ class EventRepository:
         for queue in channel.subscribers:
             queue.put_nowait(event)
 
+    def clear(self, run_id: str) -> None:
+        """Forget a run's history (before a retry). Live subscribers stay subscribed."""
+        self._channels[run_id].history.clear()
+
     def history(self, run_id: str) -> list[Event]:
         return list(self._channels[run_id].history)
 

@@ -51,3 +51,15 @@ async def live_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIter
 async def live_client(live_app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app=live_app), base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def no_retry_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Retries happen but never actually sleep; the waits are recorded for assertions."""
+    waits: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("app.retry.sleep", fake_sleep)
+    return waits

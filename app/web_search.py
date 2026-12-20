@@ -12,6 +12,7 @@ from typing import Any, Protocol
 import httpx
 
 from app.guardrails import normalize
+from app.retry import with_retries
 
 TAVILY_URL = "https://api.tavily.com/search"
 CACHE_TTL_S = 24 * 60 * 60
@@ -75,10 +76,15 @@ class TavilySearch:
         body = {"query": query, "search_depth": "basic", "max_results": MAX_RESULTS}
         headers = {"Authorization": f"Bearer {self.api_key}"}
         client = self.http or httpx.AsyncClient(timeout=15)
-        try:
+
+        async def post() -> dict[str, Any]:
             resp = await client.post(TAVILY_URL, json=body, headers=headers)
             resp.raise_for_status()
-            data = resp.json()
+            data: dict[str, Any] = resp.json()
+            return data
+
+        try:
+            data = await with_retries(post, "tavily")
         except (httpx.HTTPError, ValueError) as exc:
             raise WebSearchError(f"tavily search failed: {exc}") from exc
         finally:

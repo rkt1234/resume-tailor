@@ -31,6 +31,7 @@ from app.nodes import (
     should_research,
     write_resume,
 )
+from app.usage import CURRENT_NODE
 
 NodeFn = Callable[[AgentState, AgentDeps], Awaitable[AgentState]]
 log = get_logger("agent")
@@ -49,6 +50,7 @@ def _wrap(name: str, fn: NodeFn, deps: AgentDeps) -> Callable[[AgentState], Awai
     async def node(state: AgentState) -> AgentState:
         started = time.perf_counter()
         run_id = state.get("run_id")
+        token = CURRENT_NODE.set((run_id or "", name))  # lets LLM helpers record usage per node
         try:
             update = await fn(state, deps)
         except GraphBubbleUp:
@@ -57,6 +59,8 @@ def _wrap(name: str, fn: NodeFn, deps: AgentDeps) -> Callable[[AgentState], Awai
             ms = round((time.perf_counter() - started) * 1000)
             log.error("node_failed", run_id=run_id, node=name, duration_ms=ms, error=str(exc))
             raise NodeFailure(name, exc) from exc
+        finally:
+            CURRENT_NODE.reset(token)
         ms = round((time.perf_counter() - started) * 1000)
         log.info("node_done", run_id=run_id, node=name, duration_ms=ms)
         return update

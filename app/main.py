@@ -18,6 +18,7 @@ from app.controllers import (
     run_controller,
 )
 from app.controllers.errors import install_error_handlers
+from app.controllers.rate_limit import RateLimiter
 from app.deps import AgentDeps, gemini_chat
 from app.graph import compile_graph, make_serializer
 from app.log import configure_logging, get_logger
@@ -38,6 +39,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runs = RunRepository()
     app.state.artifacts = ArtifactRepository(settings.artifacts_dir)
     app.state.events = EventRepository()
+    app.state.rate_limiter = RateLimiter(settings.runs_per_minute)
 
     tavily_key = settings.tavily_api_key.get_secret_value()
     app.state.deps = AgentDeps(

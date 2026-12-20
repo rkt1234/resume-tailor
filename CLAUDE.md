@@ -23,7 +23,8 @@ app/
   config.py, log.py  pydantic-settings; structlog JSON logs
   models/            ALL Pydantic models: resume.py, job.py, tailored.py, state.py (AgentState), run.py
                      import everything via `from app.models import X`
-  controllers/       FastAPI routers: health_, resume_, run_controller.py; auth.py (X-API-Key);
+  controllers/       FastAPI routers: page_, health_, resume_, run_controller.py; auth.py (X-API-Key);
+                     rate_limit.py (in-memory, per key);
                      errors.py ({"error": {"code", "message"}})
   repositories/      resume_repository.py, run_repository.py (in-memory dicts),
                      artifact_repository.py (files under ./artifacts/<run_id>/),
@@ -34,6 +35,7 @@ app/
   runner.py          background asyncio tasks; start / resume after interrupt
   deps.py            AgentDeps passed to nodes (settings, chat factory, repos, web search)
   llm.py, tools.py, web_search.py, resume_parser.py, guardrails.py, latex.py
+  retry.py (3 retries on 429/5xx/timeout), url_guard.py (SSRF), usage.py (tokens + cost)
 static/index.html    demo page (GET /): form, live SSE progress, question form, PDF download
 templates/           resume.tex.j2 (Jinja delims ((* *)) ((( ))) ((= =))) + versioned *.md prompts
 data/                synonyms.yaml, sample_resume.json, sample_job.txt, sample_job_vague.txt
@@ -58,6 +60,9 @@ thread_id = run_id.
   (templates/judge_claims.v1.md) labels survivors; best draft = fewest rejected, then ATS.
 - render_pdf: >1 page → drop lowest-relevance bullet (never last of a role), max 4 times.
 - Job text 200–20,000 chars else 422. URL fetch timeout 10 s. Max upload 5 MB.
+- Job URLs: public http(s) only, every redirect hop checked (url_guard); else 422 unsafe_url.
+- RUNS_PER_MINUTE=10 per API key; Idempotency-Key on POST /runs; POST /runs/{id}/retry
+  continues a failed run from its failed node (graph input None).
 - Every string into LaTeX goes through `latex_escape()`; Tectonic `--untrusted`, 30 s timeout.
 
 ## Conventions

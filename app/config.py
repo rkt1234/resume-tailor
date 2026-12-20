@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     max_revisions: int = 3
     ats_threshold: float = 0.75
     max_tool_calls: int = 12
+    runs_per_minute: int = 10  # per API key: POST /resumes, /runs, /runs/{id}/retry
 
     artifacts_dir: str = "artifacts"
 

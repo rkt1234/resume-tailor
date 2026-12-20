@@ -24,7 +24,7 @@ def make_chat_model(
     return ChatGoogleGenerativeAI(
         model=model,
         google_api_key=key,
-        max_retries=2,
+        max_retries=0,  # app.retry.with_retries does the retrying
         timeout=60,
         **extra,
     )

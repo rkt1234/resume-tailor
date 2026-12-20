@@ -40,6 +40,12 @@ class Runner:
         """Continue a run paused at clarify_gaps' interrupt() with the user's answers."""
         return self._spawn(self._drive(run_id, Command(resume=answers)))
 
+    def retry(self, run_id: str) -> asyncio.Task[None]:
+        """Re-run a failed run from its last checkpoint: input None makes LangGraph continue
+        with the node that failed; finished nodes are not repeated."""
+        self.events.clear(run_id)  # the old "failed" event would end new SSE streams at once
+        return self._spawn(self._drive(run_id, None))
+
     async def pending_questions(self, run_id: str) -> list[dict[str, Any]]:
         """The questions of the interrupt the run is paused at (read from the checkpoint)."""
         snapshot = await self.graph.aget_state(self.config(run_id))
@@ -71,7 +77,7 @@ class Runner:
     def config(run_id: str) -> RunnableConfig:
         return {"configurable": {"thread_id": run_id}}
 
-    async def _drive(self, run_id: str, inputs: AgentState | Command[Any]) -> None:
+    async def _drive(self, run_id: str, inputs: AgentState | Command[Any] | None) -> None:
         await self.runs.update(run_id, status=RunStatus.running, error=None)
         try:
             # "tasks" mode yields one chunk when a node starts (has "input") and one when it

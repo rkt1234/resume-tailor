@@ -2,14 +2,16 @@
 download the PDF / TeX."""
 
 import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import Response, StreamingResponse
 
 from app.controllers.auth import require_api_key
 from app.controllers.errors import ApiError
+from app.controllers.rate_limit import rate_limit
 from app.controllers.resume_controller import get_resumes
 from app.models import (
     AnswersBody,
@@ -27,6 +29,7 @@ from app.repositories.event_repository import Event, EventRepository
 from app.repositories.resume_repository import ResumeRepository
 from app.repositories.run_repository import RunRepository
 from app.runner import Runner
+from app.url_guard import UnsafeUrlError, check_url
 
 router = APIRouter(prefix="/runs", tags=["runs"], dependencies=[Depends(require_api_key)])
 
@@ -92,20 +95,43 @@ def check_answers(questions: list[ClarifyQuestion], answers: list[ClarifyAnswer]
 @router.post("", status_code=202, response_model=RunAccepted)
 async def create_run(
     body: RunCreate,
+    request: Request,
+    api_key: str = Depends(require_api_key),
+    idempotency_key: str | None = Header(default=None, max_length=200),
     resumes: ResumeRepository = Depends(get_resumes),
     runs: RunRepository = Depends(get_runs),
     runner: Runner = Depends(get_runner),
 ) -> RunAccepted:
+    """Start a run. With an `Idempotency-Key` header, sending the same request again returns
+    the same run instead of starting (and paying for) a second one."""
+    scope = (api_key, idempotency_key) if idempotency_key else None
+    fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    if scope and (seen := runs.find_idempotent(scope)):
+        if seen[0] != fingerprint:
+            raise ApiError(
+                422, "idempotency_key_reused", "this Idempotency-Key was used for another request"
+            )
+        existing = await _get_run(runs, seen[1])
+        return RunAccepted(run_id=existing.id, status=existing.status)
+    await rate_limit(request, api_key)
+
     job_text = None
     if body.job_text is not None:
         try:
             job_text = validate_job_text(body.job_text)
         except JobTextError as exc:
             raise ApiError(422, "invalid_job_text", str(exc)) from exc
+    if body.job_url is not None:
+        try:
+            await check_url(str(body.job_url))
+        except UnsafeUrlError as exc:
+            raise ApiError(422, "unsafe_url", str(exc)) from exc
     if await resumes.get(body.resume_id) is None:
         raise ApiError(404, "not_found", "resume not found")
 
     run = await runs.create(body.resume_id)
+    if scope:
+        runs.remember_idempotent(scope, fingerprint, run.id)
     runner.start(
         run.id,
         {
@@ -164,6 +190,25 @@ async def answer_run(
     if not await runs.claim_for_answers(run_id):  # a second, concurrent answer loses here
         raise ApiError(409, "not_awaiting_input", "answers were already applied")
     runner.resume(run_id, [a.model_dump() for a in body.answers])
+    return RunAccepted(run_id=run_id, status=RunStatus.running)
+
+
+@router.post(
+    "/{run_id}/retry",
+    status_code=202,
+    response_model=RunAccepted,
+    dependencies=[Depends(rate_limit)],
+)
+async def retry_run(
+    run_id: str,
+    runs: RunRepository = Depends(get_runs),
+    runner: Runner = Depends(get_runner),
+) -> RunAccepted:
+    """Continue a failed run from the node that failed. 409 unless the run is failed."""
+    run = await _get_run(runs, run_id)
+    if not await runs.claim_for_retry(run_id):
+        raise ApiError(409, "not_failed", f"run is {run.status.value}; only failed runs retry")
+    runner.retry(run_id)
     return RunAccepted(run_id=run_id, status=RunStatus.running)
 
 

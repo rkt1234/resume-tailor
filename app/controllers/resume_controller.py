@@ -7,6 +7,7 @@ from starlette.datastructures import UploadFile  # what request.form() returns
 from app.config import get_settings
 from app.controllers.auth import require_api_key
 from app.controllers.errors import ApiError
+from app.controllers.rate_limit import rate_limit
 from app.llm import LLMNotConfiguredError
 from app.models import MasterResume, ResumeCreated
 from app.repositories.resume_repository import ResumeRepository
@@ -60,7 +61,7 @@ async def _resume_from_json(request: Request) -> MasterResume:
         raise ApiError(422, "validation_error", f"{where}: {first['msg']}") from exc
 
 
-@router.post("", status_code=201, response_model=ResumeCreated)
+@router.post("", status_code=201, response_model=ResumeCreated, dependencies=[Depends(rate_limit)])
 async def create_resume(
     request: Request,
     resumes: ResumeRepository = Depends(get_resumes),

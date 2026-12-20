@@ -56,7 +56,9 @@ from app.models import (
     bullet_index,
     skills_bullet_id,
 )
+from app.retry import with_retries
 from app.tools import make_resume_tools, make_tavily_tool
+from app.url_guard import UnsafeUrlError, check_url
 from app.web_search import WebSearchError
 
 log = get_logger("agent")
@@ -90,8 +92,13 @@ def messages(system: str, human: str) -> list[BaseMessage]:
 async def structured_call[M: BaseModel](
     deps: AgentDeps, role: Role, schema: type[M], msgs: list[BaseMessage]
 ) -> M:
-    """One LLM call that must return `schema` (Gemini structured output)."""
-    result = await deps.chat(role).with_structured_output(schema).ainvoke(msgs)
+    """One LLM call that must return `schema` (Gemini structured output). Transient errors are
+    retried; token usage is recorded for the cost report."""
+    model = deps.chat(role).with_structured_output(schema, include_raw=True)
+    out = await with_retries(lambda: model.ainvoke(msgs), f"{role} {schema.__name__}")
+    # include_raw gives {"raw": AIMessage, "parsed": schema}; the test fake returns the object
+    raw, result = (out.get("raw"), out.get("parsed")) if isinstance(out, dict) else (None, out)
+    deps.usage.record(deps.model_name(role), raw)
     if not isinstance(result, schema):
         raise NodeError(f"model did not return a {schema.__name__}")
     return result
@@ -119,13 +126,26 @@ def validate_job_text(text: str) -> str:
     return text
 
 
+MAX_REDIRECTS = 3
+
+
 async def fetch_job_text(url: str, deps: AgentDeps) -> str:
-    """GET the page (10 s timeout) and pull the main text out with trafilatura."""
+    """GET the page (10 s timeout) and pull the main text out with trafilatura. Redirects are
+    followed by hand so every hop passes the SSRF check."""
     fail = "could not fetch the job posting from that URL; paste the job text instead"
     try:
         async with deps.http() as client:
-            resp = await client.get(url)
+            for _ in range(MAX_REDIRECTS + 1):
+                await check_url(url)
+                resp = await client.get(url)
+                if not resp.is_redirect:
+                    break
+                url = str(resp.next_request.url) if resp.next_request else ""
+            else:
+                raise JobTextError("too many redirects")
             resp.raise_for_status()
+    except UnsafeUrlError as exc:
+        raise JobTextError(str(exc)) from exc
     except httpx.HTTPError as exc:
         raise JobTextError(fail) from exc
     text = trafilatura.extract(resp.text) or ""
@@ -274,7 +294,8 @@ async def run_tool_loop(
     for _turn in range(max_calls + 1):
         if calls >= max_calls:
             break
-        ai = await model.ainvoke(msgs)
+        ai = await with_retries(lambda: model.ainvoke(msgs), "match_requirements tools")
+        deps.usage.record(deps.model_name("writer"), ai)
         if not isinstance(ai, AIMessage) or not ai.tool_calls:
             break
         msgs.append(ai)
@@ -653,7 +674,9 @@ def final_draft(state: AgentState, ats_threshold: float) -> tuple[TailoredResume
 # ==============================================================================================
 
 
-def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> dict[str, Any]:
+def build_report(
+    state: AgentState, dropped: list[str], warnings: list[str], usage: dict[str, Any]
+) -> dict[str, Any]:
     job = state.get("job")
     last = state.get("best_critique")
     return {
@@ -677,6 +700,7 @@ def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> 
             for n, c in enumerate(state.get("critiques", []), 1)
         ],
         "dropped_for_length": dropped,
+        "usage": usage,
         "warnings": warnings,
     }
 
@@ -691,7 +715,8 @@ async def render_pdf(state: AgentState, deps: AgentDeps) -> AgentState:
     except LatexCompileError as exc:
         raise NodeError(f"LaTeX compile failed: {exc}") from exc
 
-    report = build_report(state, result.dropped, cap_warnings + result.warnings)
+    usage = deps.usage.report(state["run_id"])
+    report = build_report(state, result.dropped, cap_warnings + result.warnings, usage)
     run_id = state["run_id"]
     artifacts = {
         "pdf": deps.artifacts.put(f"{run_id}/resume.pdf", result.pdf),
