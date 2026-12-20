@@ -52,6 +52,12 @@ thread_id = run_id.
 - Pass = ATS coverage ≥ 0.75 (of keywords the candidate can claim) AND zero rejected claims AND
   est. length ≤ LINE_BUDGET (76: PRD said 54, retuned to this template; full sample = 73).
 - MAX_REVISIONS=3; at cap render best draft with rejected bullets removed + report.warnings.
+- Tailoring checks (critique fails on them): every matched/partial requirement's exp/proj/uc
+  evidence must be cited by a bullet (uncovered_requirements); lead phrases unique and never a
+  pasted requirement line; summary never pastes a requirement (copied_phrases). Bold lead
+  phrases skip the tech-term check; the judge (judge_claims.v2, quotes `support`) checks them.
+- ATS coverage only counts claimable keywords, so it is ~100% when the resume already fits:
+  it does NOT measure tailoring. report.tailoring maps each requirement to its bullets.
 - MAX_TOOL_CALLS=12 per run; `run_tool_loop` counts EVERY call (unknown tools too).
 - Tavily: max 2 searches, depth basic, max_results 5, cached 24 h in memory; failure → continue.
 - clarify_gaps: missing must-haves only, max 5 questions; `yes` needs evidence ≤ 300 chars.

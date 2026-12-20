@@ -90,10 +90,17 @@ class Critique(BaseModel):
     rejected_claims: list[RejectedClaim]
     est_lines: int
     feedback: list[str]
+    uncovered_requirements: list[str] = []  # job requirements with evidence the draft dropped
+    style_issues: list[str] = []  # pasted job phrases, repeated lead phrases
 
 
 class JudgeVerdict(BaseModel):
     index: int = Field(description="the [n] number of the bullet being judged")
+    support: str = Field(
+        default="",
+        description="the exact source words that back the bullet's boldest claim and every "
+        "word of its lead phrase, or 'none' if some of it has no source",
+    )
     verdict: Literal["supported", "unsupported"]
     reason: str = Field(description="one line")
 

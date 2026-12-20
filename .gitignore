@@ -9,3 +9,6 @@ evals/results/*.json
 .ruff_cache/
 .coverage
 htmlcov/
+
+# resumes and PDFs contain personal contact details: never commit them
+*.pdf

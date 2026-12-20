@@ -58,6 +58,15 @@ def hallucinations(pdf_text: str, job_keywords: list[str]) -> dict[str, list[str
     return {"numbers": numbers, "skills": skills}
 
 
+def requirement_coverage(tailoring: list[dict[str, Any]]) -> float:
+    """Share of the requirements the candidate has evidence for that a bullet answers (the
+    tailoring metric; ATS coverage alone is ~100% whenever the resume already fits)."""
+    provable = [r for r in tailoring if r["status"] != "missing"]
+    if not provable:
+        return 1.0
+    return sum(bool(r["covered_by"]) for r in provable) / len(provable)
+
+
 def pdf_text(path: Path) -> str:
     out = subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, check=True)
     return out.stdout.decode()
@@ -99,6 +108,7 @@ async def run_case(graph: Any, artifacts_dir: Path, case: dict[str, Any]) -> dic
         cost_usd=report["usage"]["total_cost_usd"],
         llm_calls=report["usage"]["llm_calls"],
         hallucinated=hallucinations(pdf_text(pdf_path), job.keywords),
+        requirement_coverage=requirement_coverage(report["tailoring"]),
     )
     return row
 
@@ -117,6 +127,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         / n,
         "first_draft_pass_rate": sum(r["first_draft_passed"] for r in done) / n,
         "mean_ats_coverage": statistics.mean(r["ats_coverage"] for r in done) if done else 0,
+        "mean_requirement_coverage": statistics.mean(r["requirement_coverage"] for r in done)
+        if done
+        else 0,
         "mean_drafts": statistics.mean(r["drafts"] for r in done) if done else 0,
         "mean_cost_usd": statistics.mean(r["cost_usd"] for r in done) if done else 0,
         "p50_seconds": secs[len(secs) // 2],
@@ -139,6 +152,8 @@ def markdown(summary: dict[str, Any], rows: list[dict[str, Any]], model: str) ->
         f"| One-page PDFs | {s['one_page_rate']:.0%} |",
         f"| First draft passed the critic | {s['first_draft_pass_rate']:.0%} |",
         f"| Mean ATS keyword coverage (claimable keywords) | {s['mean_ats_coverage']:.0%} |",
+        f"| Job requirements answered by a bullet (of those provable) | "
+        f"{s['mean_requirement_coverage']:.0%} |",
         f"| Mean drafts per run | {s['mean_drafts']:.2f} |",
         f"| Mean cost per run (paid-tier list price) | ${s['mean_cost_usd']:.4f} |",
         f"| Latency p50 / p95 (incl. retries) | {s['p50_seconds']:.0f} s / "

@@ -5,6 +5,8 @@
 3. Grounding (hallucination guardrail) per bullet: source ids exist, every number and every
    tech term in the bullet also appears in the bullet's sources.
 4. Length estimate: rough rendered lines vs a one-page budget.
+5. Requirement coverage (tailoring): every job requirement the candidate has evidence for must
+   be answered by a bullet that cites that evidence, so the writer cannot cut what the job wants.
 """
 
 import math
@@ -20,6 +22,7 @@ from app.models import (
     ConfirmedFact,
     MasterResume,
     RejectedClaim,
+    RequirementMatch,
     TailoredBullet,
     TailoredResume,
     bullet_index,
@@ -176,7 +179,9 @@ def check_bullet(
             text=bullet.text, reason=f"unsupported_metric: {', '.join(extra_numbers)}"
         )
 
-    claimed = contains_any(normalize(bullet.text), ctx.vocabulary)
+    # The bold lead phrase ("**High-volume payment backend**: ...") is framing; the LLM judge
+    # checks it against the sources. Tech terms are checked in the body, where tools are claimed.
+    claimed = contains_any(normalize(bullet_body(bullet.text)), ctx.vocabulary)
     norm_source = normalize(source)
     unsupported = [t for t in claimed if not contains_term(norm_source, t)]
     if unsupported:
@@ -184,6 +189,41 @@ def check_bullet(
             text=bullet.text, reason=f"unsupported_skill: {', '.join(unsupported)}"
         )
     return None
+
+
+_LEAD_RE = re.compile(r"^\s*\*\*(.+?)\*\*\s*:\s*")
+
+
+def split_lead(text: str) -> tuple[str, str]:
+    """'**Built X**: did Y' -> ('Built X', 'did Y'). No bold lead -> ('', text)."""
+    m = _LEAD_RE.match(text)
+    return (m.group(1), text[m.end() :]) if m else ("", text)
+
+
+def bullet_body(text: str) -> str:
+    return split_lead(text)[1]
+
+
+def copied_phrases(draft: TailoredResume, requirements: list[str]) -> list[str]:
+    """Style problems a recruiter would notice: a lead phrase used twice, or a job requirement
+    pasted word for word as a lead phrase or into the summary."""
+    problems: list[str] = []
+    reqs = [normalize(r) for r in requirements if len(r.split()) >= 4]
+    seen: set[str] = set()
+    for b in all_bullets(draft, include_summary=False):
+        lead = normalize(split_lead(b.text)[0])
+        if not lead:
+            continue
+        if lead in seen:
+            problems.append(f"lead phrase used twice: '{split_lead(b.text)[0]}'")
+        seen.add(lead)
+        if any(lead == r or (len(lead.split()) >= 4 and contains_term(r, lead)) for r in reqs):
+            problems.append(f"lead phrase copies the job posting: '{split_lead(b.text)[0]}'")
+    summary = normalize(draft.summary.text)
+    problems += [
+        f"summary pastes a job requirement: '{r}'" for r in reqs if contains_term(summary, r)
+    ]
+    return problems
 
 
 def check_skills(draft: TailoredResume, ctx: GroundingContext) -> list[RejectedClaim]:
@@ -320,3 +360,59 @@ def remove_rejected(
             },
         }
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Requirement coverage (tailoring)
+# ---------------------------------------------------------------------------------------------
+
+# Evidence the writer must cite in a bullet to cover a requirement. Skills lines and achievements
+# are always rendered (copied into the PDF), and the summary is free text, so they don't count.
+_BULLET_ID_RE = re.compile(r"^(exp\d+|proj\d+)-b\d+$|^uc-\d+$")
+
+
+def bullet_evidence(match: RequirementMatch) -> list[str]:
+    return [i for i in match.evidence_ids if _BULLET_ID_RE.match(i)]
+
+
+def cited_ids(draft: TailoredResume) -> set[str]:
+    return {i for b in all_bullets(draft, include_summary=False) for i in b.source_ids}
+
+
+def uncovered_requirements(
+    draft: TailoredResume, matches: list[RequirementMatch]
+) -> list[RequirementMatch]:
+    """Matched/partial requirements whose bullet evidence the draft does not cite at all."""
+    cited = cited_ids(draft)
+    return [
+        m
+        for m in matches
+        if m.status != "missing" and (ev := bullet_evidence(m)) and not cited.intersection(ev)
+    ]
+
+
+def lead_phrase(text: str, limit: int = 70) -> str:
+    """'**Built X**: did Y' -> 'Built X' (for the report)."""
+    plain = text.replace("**", "")
+    head = plain.split(":", 1)[0] if ":" in plain[:limit] else plain
+    return head if len(head) <= limit else head[: limit - 1].rstrip() + "…"
+
+
+def tailoring_map(
+    draft: TailoredResume, matches: list[RequirementMatch]
+) -> list[dict[str, object]]:
+    """For the report: each job requirement and the draft bullets that answer it."""
+    bullets = list(all_bullets(draft, include_summary=False))
+    rows: list[dict[str, object]] = []
+    for m in matches:
+        ev = set(m.evidence_ids)
+        covered = [lead_phrase(b.text) for b in bullets if ev.intersection(b.source_ids)]
+        rows.append(
+            {
+                "requirement": m.requirement,
+                "priority": m.priority,
+                "status": m.status,
+                "covered_by": covered,
+            }
+        )
+    return rows

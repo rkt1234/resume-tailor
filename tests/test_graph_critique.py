@@ -84,3 +84,23 @@ async def test_the_judge_catches_an_exaggeration(make_deps, tmp_path: Path) -> N
     assert first.rejected_claims[0].text == resume_draft().summary.text  # [0] is the summary
     assert second.passed
     assert "BULLET:" in model.last_prompt("JudgeReport")
+
+
+@needs_tectonic
+async def test_dropping_a_requirements_evidence_forces_a_revision(
+    make_deps, tmp_path: Path
+) -> None:
+    """The Otavo bug: the writer cut the one bullet that proved a job requirement."""
+    model = scripted_model()  # Go is 'partial' with evidence exp1-b1
+    cut = resume_draft()
+    cut.experience[0].bullets = cut.experience[0].bullets[1:]  # exp1-b1 dropped
+    model.structured["ResumeDraft"] = [cut, resume_draft()]
+    final, report = await run(model, make_deps, tmp_path)
+
+    first, second = final["critiques"]
+    assert not first.passed and first.uncovered_requirements == ["Go"]
+    assert any("'Go'" in f and "exp1-b1" in f for f in first.feedback)
+    assert "'Go'" in model.last_prompt("ResumeDraft")  # feedback reached the writer
+    assert second.passed
+    go_row = next(r for r in report["tailoring"] if r["requirement"] == "Go")
+    assert go_row["covered_by"]
