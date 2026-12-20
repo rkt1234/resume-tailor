@@ -98,3 +98,12 @@ def test_remove_rejected_drops_bullets_skills_and_empty_roles() -> None:
     assert first_role.company not in [e.company for e in cleaned.experience]
     assert cleaned.summary.text == SAMPLE_RESUME.summary
     assert "Rust" not in cleaned.skills["Languages"]
+
+
+def test_the_writer_sees_every_citable_id_including_skills() -> None:
+    """The writer once guessed `skills-genai` because skill lines were shown without ids."""
+    from app.models import bullet_index
+    from app.nodes import sources_block
+
+    block = sources_block(SAMPLE_RESUME, [])
+    assert all(f"[{bid}]" in block for bid in bullet_index(SAMPLE_RESUME))

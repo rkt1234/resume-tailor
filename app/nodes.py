@@ -22,7 +22,7 @@ from langchain_core.messages import (
 )
 from langchain_core.tools import BaseTool
 from langgraph.types import interrupt
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.deps import AgentDeps, Role
 from app.guardrails import (
@@ -54,6 +54,7 @@ from app.models import (
     TailoredBullet,
     TailoredResume,
     bullet_index,
+    skills_bullet_id,
 )
 from app.tools import make_resume_tools, make_tavily_tool
 from app.web_search import WebSearchError
@@ -250,6 +251,15 @@ def requirements_prompt(job: JobAnalysis) -> str:
     return f"Requirements to match:\n{must}\n{nice}".strip()
 
 
+async def call_tool(tool: BaseTool, args: dict[str, Any]) -> str:
+    """Run one tool. Bad arguments (e.g. `queries` instead of `query`) go back to the model as
+    an error message it can correct, instead of failing the run."""
+    try:
+        return str(await tool.ainvoke(args))
+    except ValidationError as exc:
+        return f"error: invalid arguments for {tool.name}: {exc.errors()[0]['msg']}; args: {args}"
+
+
 async def run_tool_loop(
     deps: AgentDeps, tools: list[BaseTool], msgs: list[BaseMessage], max_calls: int
 ) -> tuple[list[BaseMessage], int]:
@@ -275,7 +285,7 @@ async def run_tool_loop(
                 result = f"unknown tool {call['name']}"
                 calls += 1
             else:
-                result = str(await by_name[call["name"]].ainvoke(call["args"]))
+                result = await call_tool(by_name[call["name"]], call["args"])
                 calls += 1
             msgs.append(ToolMessage(content=result, tool_call_id=call["id"] or call["name"]))
     return msgs, calls
@@ -442,7 +452,10 @@ def sources_block(resume: MasterResume, confirmed: list[ConfirmedFact]) -> str:
         parts.append(f"Project index {i}: {proj.name} [{', '.join(proj.tech)}]")
         parts += [_line(b.id, b.text) for b in proj.bullets]
     parts.append("Skills:")
-    parts += [f"  {category}: {', '.join(items)}" for category, items in resume.skills.items()]
+    parts += [
+        _line(skills_bullet_id(category), f"{category}: {', '.join(items)}")
+        for category, items in resume.skills.items()
+    ]
     if resume.achievements:
         parts.append("Achievements:")
         parts += [_line(b.id, b.text) for b in resume.achievements]
@@ -653,6 +666,16 @@ def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> 
         "removed_claims": [r.model_dump() for r in last.rejected_claims] if last else [],
         "est_lines": last.est_lines if last else None,
         "requirements": [m.model_dump() for m in state.get("matches", [])],
+        "drafts": [
+            {
+                "revision": n,
+                "passed": c.passed,
+                "ats_coverage": c.ats_coverage,
+                "est_lines": c.est_lines,
+                "rejected": [r.model_dump() for r in c.rejected_claims],
+            }
+            for n, c in enumerate(state.get("critiques", []), 1)
+        ],
         "dropped_for_length": dropped,
         "warnings": warnings,
     }

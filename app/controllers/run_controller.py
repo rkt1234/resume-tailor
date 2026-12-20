@@ -1,9 +1,12 @@
-"""Runs API: start a tailoring run, poll it, answer its questions, download the PDF / TeX."""
+"""Runs API: start a tailoring run, poll it or stream its events (SSE), answer its questions,
+download the PDF / TeX."""
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from app.controllers.auth import require_api_key
 from app.controllers.errors import ApiError
@@ -20,6 +23,7 @@ from app.models import (
 )
 from app.nodes import JobTextError, validate_job_text
 from app.repositories.artifact_repository import ArtifactRepository
+from app.repositories.event_repository import Event, EventRepository
 from app.repositories.resume_repository import ResumeRepository
 from app.repositories.run_repository import RunRepository
 from app.runner import Runner
@@ -34,6 +38,11 @@ def get_runs(request: Request) -> RunRepository:
 
 def get_artifacts(request: Request) -> ArtifactRepository:
     repo: ArtifactRepository = request.app.state.artifacts
+    return repo
+
+
+def get_events(request: Request) -> EventRepository:
+    repo: EventRepository = request.app.state.events
     return repo
 
 
@@ -177,3 +186,51 @@ async def get_tex(
 ) -> Response:
     data = _artifact(await _get_run(runs, run_id), artifacts, "tex")
     return Response(data, media_type="text/plain; charset=utf-8")
+
+
+HEARTBEAT_SECONDS = 15.0
+
+
+def sse_format(event: Event) -> str:
+    return f"event: {event.type}\ndata: {json.dumps(event.data)}\n\n"
+
+
+async def sse_stream(
+    events: AsyncIterator[Event], heartbeat: float = HEARTBEAT_SECONDS
+) -> AsyncIterator[str]:
+    """SSE text for each event, plus a `: ping` comment when nothing happens for a while (keeps
+    proxies from closing the connection while the run waits for the user's answers)."""
+    pending: asyncio.Task[Event] | None = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(events))
+            done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+            if not done:
+                yield ": ping\n\n"
+                continue
+            try:
+                event = pending.result()
+            except StopAsyncIteration:
+                return
+            pending = None
+            yield sse_format(event)
+    finally:
+        if pending is not None:
+            pending.cancel()
+
+
+@router.get("/{run_id}/events")
+async def stream_events(
+    run_id: str,
+    runs: RunRepository = Depends(get_runs),
+    events: EventRepository = Depends(get_events),
+) -> StreamingResponse:
+    """Server-sent events: progress, critique, needs_input, completed, failed. Replays the run's
+    history first, so connecting late is fine. The stream ends after completed / failed."""
+    await _get_run(runs, run_id)
+    return StreamingResponse(
+        sse_stream(events.subscribe(run_id)),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

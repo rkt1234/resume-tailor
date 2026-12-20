@@ -25,13 +25,15 @@ app/
   controllers/       FastAPI routers: health_, resume_, run_controller.py; auth.py (X-API-Key);
                      errors.py ({"error": {"code", "message"}})
   repositories/      resume_repository.py, run_repository.py (in-memory dicts),
-                     artifact_repository.py (files under ./artifacts/<run_id>/)
+                     artifact_repository.py (files under ./artifacts/<run_id>/),
+                     event_repository.py (SSE progress events per run, in memory)
   graph.py           StateGraph wiring + node wrapper (logs, NodeFailure)
   nodes.py           every node: load_inputs, analyze_job, research_company, match_requirements,
                      clarify_gaps, write_resume, render_pdf (+ critique in Phase 5)
   runner.py          background asyncio tasks; start / resume after interrupt
   deps.py            AgentDeps passed to nodes (settings, chat factory, repos, web search)
   llm.py, tools.py, web_search.py, resume_parser.py, guardrails.py, latex.py
+static/index.html    demo page (GET /): form, live SSE progress, question form, PDF download
 templates/           resume.tex.j2 (Jinja delims ((* *)) ((( ))) ((= =))) + versioned *.md prompts
 data/                synonyms.yaml, sample_resume.json, sample_job.txt, sample_job_vague.txt
 tests/               flat test_*.py; fakes.py (FakeChatModel); graph_fixtures.py

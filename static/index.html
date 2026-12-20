@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume Tailor Agent</title>
+<style>
+  :root { --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6; --accent: #2457d6; --ok: #1d7a46;
+          --bad: #b3261e; --bg: #f7f7f8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         color: var(--ink); background: var(--bg); }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px;
+            padding: 20px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  label:first-child { margin-top: 0; }
+  .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
+  input[type=text], input[type=password], input[type=url], textarea {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+    font: inherit; background: #fff; }
+  textarea { min-height: 160px; resize: vertical; }
+  button { margin-top: 16px; padding: 9px 18px; border: 0; border-radius: 6px; font: inherit;
+           font-weight: 600; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 12px; align-items: center; }
+  .error { color: var(--bad); margin-top: 10px; white-space: pre-wrap; }
+  ol#steps { margin: 0; padding-left: 22px; }
+  ol#steps li { margin: 2px 0; }
+  .done { color: var(--ok); }
+  .running { color: var(--accent); }
+  .failed { color: var(--bad); }
+  .question { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .question:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+  .choices label { display: inline-flex; gap: 4px; font-weight: 400; margin: 6px 16px 0 0; }
+  .links a { margin-right: 16px; font-weight: 600; color: var(--accent); }
+  iframe { width: 100%; height: 900px; border: 1px solid var(--line); border-radius: 6px;
+           margin-top: 12px; }
+  ul.warnings { margin: 8px 0 0; padding-left: 20px; color: var(--bad); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Resume Tailor Agent</h1>
+  <p class="sub">Give it your resume and a job. It writes a one-page resume for that job, using
+    only what your resume says or what you confirm.</p>
+
+  <section>
+    <h2>1. Start</h2>
+    <form id="start">
+      <label for="apiKey">API key</label>
+      <input id="apiKey" type="password" autocomplete="off" required>
+
+      <label for="resumeFile">Resume <span class="hint">PDF or MasterResume JSON</span></label>
+      <input id="resumeFile" type="file" accept=".pdf,.json,application/pdf,application/json">
+      <div class="hint" id="savedResume" hidden></div>
+
+      <label for="jobUrl">Job link <span class="hint">or paste the posting below</span></label>
+      <input id="jobUrl" type="url" placeholder="https://...">
+      <label for="jobText">Job posting text</label>
+      <textarea id="jobText" placeholder="Paste the job description here"></textarea>
+
+      <button id="startBtn" type="submit">Tailor my resume</button>
+      <div class="error" id="startError"></div>
+    </form>
+  </section>
+
+  <section id="progressBox" hidden>
+    <h2>2. Progress</h2>
+    <ol id="steps"></ol>
+    <div class="error" id="runError"></div>
+  </section>
+
+  <section id="questionsBox" hidden>
+    <h2>3. A few questions</h2>
+    <p class="hint">The job asks for these and your resume doesn't show them. Answer <b>yes</b>
+      only if it's true, and say where you did it. <b>No</b> or <b>skip</b> keeps them off
+      your resume.</p>
+    <form id="answers">
+      <div id="questionList"></div>
+      <button id="answerBtn" type="submit">Continue</button>
+      <div class="error" id="answerError"></div>
+    </form>
+  </section>
+
+  <section id="resultBox" hidden>
+    <h2>Your tailored resume</h2>
+    <div id="summary"></div>
+    <ul class="warnings" id="warnings"></ul>
+    <p class="links"><a id="pdfLink" download>Download PDF</a><a id="texLink" download>Download .tex</a></p>
+    <iframe id="preview" title="Resume preview"></iframe>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NODE_LABELS = {
+  load_inputs: "Reading the job and your resume",
+  analyze_job: "Analysing the job",
+  research_company: "Researching the company",
+  match_requirements: "Matching requirements to your resume",
+  clarify_gaps: "Checking for missing must-haves",
+  write_resume: "Writing the tailored resume",
+  critique: "Checking keywords, facts and length",
+  render_pdf: "Building the PDF",
+};
+let runId = null;
+let pdfUrl = null;
+
+$("apiKey").value = localStorage.getItem("apiKey") || "dev-key-1";
+showSavedResume();
+
+function showSavedResume() {
+  const id = localStorage.getItem("resumeId");
+  $("savedResume").hidden = !id;
+  $("savedResume").textContent = id ? "No file chosen: the last uploaded resume will be used." : "";
+}
+
+async function api(path, options = {}) {
+  const headers = { "X-API-Key": $("apiKey").value, ...(options.headers || {}) };
+  const resp = await fetch(path, { ...options, headers });
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`;
+    try { message = (await resp.json()).error.message; } catch (_) { /* not JSON */ }
+    throw new Error(message);
+  }
+  return resp;
+}
+
+async function uploadResume() {
+  const file = $("resumeFile").files[0];
+  if (!file) {
+    const saved = localStorage.getItem("resumeId");
+    if (saved) return saved;
+    throw new Error("Choose your resume file.");
+  }
+  let resp;
+  if (file.name.toLowerCase().endsWith(".json")) {
+    resp = await api("/resumes", { method: "POST", body: await file.text(),
+                                   headers: { "Content-Type": "application/json" } });
+  } else {
+    const form = new FormData();
+    form.append("file", file);
+    resp = await api("/resumes", { method: "POST", body: form });
+  }
+  const { id } = await resp.json();
+  localStorage.setItem("resumeId", id);
+  return id;
+}
+
+$("start").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("startError").textContent = "";
+  const jobUrl = $("jobUrl").value.trim();
+  const jobText = $("jobText").value.trim();
+  if (!jobUrl === !jobText) {
+    $("startError").textContent = "Give either a job link or the posting text (not both).";
+    return;
+  }
+  localStorage.setItem("apiKey", $("apiKey").value);
+  $("startBtn").disabled = true;
+  try {
+    $("startBtn").textContent = "Uploading resume...";
+    const resumeId = await uploadResume();
+    const body = { resume_id: resumeId, ...(jobUrl ? { job_url: jobUrl } : { job_text: jobText }) };
+    const resp = await api("/runs", { method: "POST", body: JSON.stringify(body),
+                                      headers: { "Content-Type": "application/json" } });
+    runId = (await resp.json()).run_id;
+    resetRunView();
+    streamEvents(runId);
+  } catch (err) {
+    $("startError").textContent = err.message;
+    if (/resume not found/.test(err.message)) localStorage.removeItem("resumeId");
+    showSavedResume();
+  } finally {
+    $("startBtn").disabled = false;
+    $("startBtn").textContent = "Tailor my resume";
+  }
+});
+
+function resetRunView() {
+  $("steps").replaceChildren();
+  $("runError").textContent = "";
+  $("progressBox").hidden = false;
+  $("questionsBox").hidden = true;
+  $("resultBox").hidden = true;
+  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+}
+
+// --- Server-sent events, read with fetch so the API key can go in a header -----------------
+
+async function streamEvents(id) {
+  try {
+    const resp = await api(`/runs/${id}/events`);
+    const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buffer += value;
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        handleBlock(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 2);
+      }
+    }
+  } catch (err) {
+    $("runError").textContent = `Lost the progress stream: ${err.message}`;
+  }
+}
+
+function handleBlock(block) {
+  let type = "message", data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) type = line.slice(7);
+    else if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  if (!data) return; // ": ping" heartbeat
+  const payload = JSON.parse(data);
+  ({ progress: onProgress, critique: onCritique, needs_input: onNeedsInput,
+     completed: onCompleted, failed: onFailed })[type]?.(payload);
+}
+
+function onProgress({ node, status }) {
+  $("questionsBox").hidden = true; // any progress means the questions were answered
+  document.querySelector("#steps li.waiting")?.remove();
+  const items = $("steps").querySelectorAll(`li[data-node="${node}"]`);
+  const last = items[items.length - 1];
+  // After the answers LangGraph re-runs clarify_gaps from its start: reuse its line.
+  if (status === "started" && last?.classList.contains("running")) return;
+  if (status === "started") {
+    const li = document.createElement("li");
+    li.dataset.node = node;
+    li.className = "running";
+    li.textContent = `${NODE_LABELS[node] || node}...`;
+    $("steps").append(li);
+  } else if (last) {
+    last.className = "done";
+    last.textContent = `✓ ${NODE_LABELS[node] || node}`;
+  }
+}
+
+function onCritique({ revision, ats_coverage, passed, rejected, est_lines }) {
+  const li = document.createElement("li");
+  li.className = passed ? "done" : "failed";
+  li.textContent = `Draft ${revision}: keywords ${Math.round(ats_coverage * 100)}%, ` +
+    `${rejected} unsupported claim(s), about ${est_lines} lines — ` +
+    (passed ? "passed" : "needs another pass");
+  $("steps").append(li);
+}
+
+function onNeedsInput({ questions }) {
+  const list = $("questionList");
+  list.replaceChildren();
+  for (const q of questions) {
+    const box = document.createElement("div");
+    box.className = "question";
+    box.dataset.id = q.id;
+    const title = document.createElement("div");
+    title.innerHTML = "<b></b>";
+    title.firstChild.textContent = q.requirement;
+    const text = document.createElement("div");
+    text.textContent = q.question;
+    const choices = document.createElement("div");
+    choices.className = "choices";
+    for (const value of ["yes", "no", "skip"]) {
+      const label = document.createElement("label");
+      const radio = document.createElement("input");
+      Object.assign(radio, { type: "radio", name: `a-${q.id}`, value, required: true });
+      label.append(radio, value);
+      choices.append(label);
+    }
+    const evidence = document.createElement("textarea");
+    Object.assign(evidence, { maxLength: 300, hidden: true,
+                              placeholder: "Where and how? e.g. Built 2 internal services in Go at ..." });
+    evidence.style.minHeight = "60px";
+    choices.addEventListener("change", () => {
+      const yes = box.querySelector("input:checked")?.value === "yes";
+      evidence.hidden = !yes;
+      evidence.required = yes;
+    });
+    box.append(title, text, choices, evidence);
+    list.append(box);
+  }
+  $("answerError").textContent = "";
+  $("questionsBox").hidden = false;
+  const li = document.createElement("li");
+  li.className = "running waiting";
+  li.textContent = "Waiting for your answers below";
+  $("steps").append(li);
+}
+
+$("answers").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const answers = [...$("questionList").querySelectorAll(".question")].map((box) => {
+    const answer = box.querySelector("input:checked").value;
+    const evidence = box.querySelector("textarea").value.trim();
+    return { question_id: box.dataset.id, answer, ...(answer === "yes" ? { evidence } : {}) };
+  });
+  $("answerBtn").disabled = true;
+  try {
+    await api(`/runs/${runId}/answers`, { method: "POST", body: JSON.stringify({ answers }),
+                                          headers: { "Content-Type": "application/json" } });
+    $("questionsBox").hidden = true;
+  } catch (err) {
+    $("answerError").textContent = err.message;
+  } finally {
+    $("answerBtn").disabled = false;
+  }
+});
+
+async function onCompleted({ pdf_url, tex_url }) {
+  const run = await (await api(`/runs/${runId}`)).json();
+  const report = run.report || {};
+  const pdf = await (await api(pdf_url)).blob();
+  const tex = await (await api(tex_url)).blob();
+  pdfUrl = URL.createObjectURL(pdf);
+  $("pdfLink").href = pdfUrl;
+  $("pdfLink").download = "tailored-resume.pdf";
+  $("texLink").href = URL.createObjectURL(tex);
+  $("texLink").download = "tailored-resume.tex";
+  $("preview").src = pdfUrl;
+  const role = [run.job_title, run.company].filter(Boolean).join(" at ");
+  const coverage = report.ats_coverage == null ? "n/a" : `${Math.round(report.ats_coverage * 100)}%`;
+  $("summary").textContent = `${role || "Done"} · keyword coverage ${coverage} · ` +
+    `${report.revisions} draft(s)`;
+  $("warnings").replaceChildren(...(report.warnings || []).map((w) => {
+    const li = document.createElement("li");
+    li.textContent = w;
+    return li;
+  }));
+  $("resultBox").hidden = false;
+  $("resultBox").scrollIntoView({ behavior: "smooth" });
+}
+
+function onFailed({ error }) {
+  $("questionsBox").hidden = true;
+  $("runError").textContent = `The run failed: ${error}`;
+}
+</script>
+</body>
+</html>

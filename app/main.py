@@ -11,12 +11,18 @@ from fastapi import FastAPI
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.config import get_settings
-from app.controllers import health_controller, resume_controller, run_controller
+from app.controllers import (
+    health_controller,
+    page_controller,
+    resume_controller,
+    run_controller,
+)
 from app.controllers.errors import install_error_handlers
 from app.deps import AgentDeps, gemini_chat
 from app.graph import compile_graph, make_serializer
 from app.log import configure_logging, get_logger
 from app.repositories.artifact_repository import ArtifactRepository
+from app.repositories.event_repository import EventRepository
 from app.repositories.resume_repository import ResumeRepository
 from app.repositories.run_repository import RunRepository
 from app.runner import Runner
@@ -31,6 +37,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.resumes = ResumeRepository()
     app.state.runs = RunRepository()
     app.state.artifacts = ArtifactRepository(settings.artifacts_dir)
+    app.state.events = EventRepository()
 
     tavily_key = settings.tavily_api_key.get_secret_value()
     app.state.deps = AgentDeps(
@@ -41,7 +48,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         web_search=TavilySearch(tavily_key, MemoryCache()) if tavily_key else None,
     )
     graph = compile_graph(app.state.deps, InMemorySaver(serde=make_serializer()))
-    app.state.runner = Runner(graph, app.state.runs)
+    app.state.runner = Runner(graph, app.state.runs, app.state.events)
     get_logger("app").info("startup")
     try:
         yield
@@ -52,6 +59,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Resume Tailor Agent", version="0.1.0", lifespan=lifespan)
     install_error_handlers(app)
+    app.include_router(page_controller.router)
     app.include_router(health_controller.router)
     app.include_router(resume_controller.router)
     app.include_router(run_controller.router)

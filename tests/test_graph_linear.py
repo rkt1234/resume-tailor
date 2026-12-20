@@ -126,3 +126,16 @@ async def test_unknown_tool_calls_count_against_the_budget(
     final = await g.ainvoke(inputs(), config())
     assert "5 tool calls" in final["events"][2]
     assert model.calls.count("chat") == 5
+
+
+@needs_tectonic
+async def test_bad_tool_arguments_go_back_to_the_model(graph, model: FakeChatModel) -> None:
+    """Gemini once sent {"queries": [...]} to search_resume; the run must not fail on that."""
+    model.tool_turns = [
+        tool_call("search_resume", {"queries": ["Python"]}, "c1"),
+        tool_call("search_resume", {"query": "Python"}, "c2"),
+    ]
+    final = await graph.ainvoke(inputs(), config())
+    assert final["artifacts"]["pdf"]
+    tool_msgs = [m for msgs in model.seen_messages for m in msgs if m.type == "tool"]
+    assert any("invalid arguments for search_resume" in str(m.content) for m in tool_msgs)

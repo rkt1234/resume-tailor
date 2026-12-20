@@ -9,6 +9,8 @@ Label `unsupported` if the bullet:
 - invents an outcome, impact, user count, domain or result the sources do not state
   (for example "proven track record in fintech" when sources only mention one payment system);
 - merges facts from different sources into a claim none of them makes.
-Otherwise label `supported`. Rewording, reordering and emphasis are fine.
+Otherwise label `supported`. Rewording, reordering, shortening and emphasis are fine. Leaving
+out a detail, number or tool that the sources mention is ALWAYS fine: judge only what the
+bullet adds or overstates, never what it omits.
 
 Return one verdict per item, using its [n] number, with a one-line reason.
