@@ -36,6 +36,7 @@ app/
   deps.py            AgentDeps passed to nodes (settings, chat factory, repos, web search)
   llm.py, tools.py, web_search.py, resume_parser.py, guardrails.py, latex.py
   retry.py (3 retries on 429/5xx/timeout), url_guard.py (SSRF), usage.py (tokens + cost)
+evals/               cases.yaml (15 postings), run_eval.py (real models), results/latest.md
 static/index.html    demo page (GET /): form, live SSE progress, question form, PDF download
 templates/           resume.tex.j2 (Jinja delims ((* *)) ((( ))) ((= =))) + versioned *.md prompts
 data/                synonyms.yaml, sample_resume.json, sample_job.txt, sample_job_vague.txt

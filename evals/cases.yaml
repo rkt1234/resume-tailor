@@ -1,0 +1,111 @@
+# Eval job postings. Companies are either the two verified-fictional names or left unnamed.
+# `kind` says what the case tests: strong match, partial match, mismatch (must not invent), etc.
+- id: genai-backend
+  kind: strong match
+  job: |
+    Backend Engineer, GenAI Platform at Zentrovale Dynamics.
+    We build LLM-powered workflow tools for operations teams. You will design FastAPI services,
+    build LangGraph agents with tool calling and human-in-the-loop steps, and keep our PostgreSQL
+    data layer fast. Requirements: 2+ years of Python backend work; REST API design; experience
+    shipping LLM features (prompting, structured outputs, caching); PostgreSQL query tuning;
+    AWS deployment experience. Nice to have: RAG, vector search, Docker.
+- id: python-api
+  kind: strong match
+  job: |
+    Python Developer (APIs). An unnamed Series A fintech startup is hiring a developer to build
+    and maintain REST APIs in Python with FastAPI. You will write clean, tested code, optimise
+    PostgreSQL queries, integrate third-party payment APIs and deploy on AWS (EC2, ECS).
+    Requirements: 1-3 years of Python; FastAPI or Flask; SQL and indexing; Git; good
+    communication. Nice to have: Redis, Celery, CI/CD pipelines.
+- id: llm-engineer
+  kind: strong match
+  job: |
+    LLM Application Engineer at Orbequill Systems. Build retrieval-augmented generation
+    pipelines, evaluate prompts, and ship agentic features to production. Requirements: Python;
+    OpenAI or Gemini APIs; LangChain or LangGraph; embeddings and vector databases such as
+    Pinecone; prompt engineering and evaluation; ability to work with product teams. Nice to
+    have: OCR or document processing, Tavily or other web search tools, cost optimisation.
+- id: vague-startup
+  kind: vague posting (research branch)
+  job: |
+    Software Engineer at Orbequill Systems. We are a small team building useful software for our
+    customers. You will write code, fix bugs, talk to users and help us grow. We value ownership,
+    curiosity and clear writing. You should be comfortable with modern backend development and
+    cloud services, and excited to learn new things quickly in a fast-moving environment.
+- id: go-backend
+  kind: missing must-have (Go)
+  job: |
+    Backend Engineer (Go). An unnamed logistics platform needs an engineer to build high
+    throughput services. Requirements: 2+ years writing production services in Go; gRPC;
+    PostgreSQL; message queues such as Kafka; Docker. You will own services end to end,
+    including monitoring and on-call. Nice to have: Python for tooling, AWS.
+- id: java-spring
+  kind: mismatch (Java)
+  job: |
+    Java Developer. An unnamed enterprise software company is hiring a Java developer to work on
+    Spring Boot microservices. Requirements: 3+ years of Java; Spring Boot and Spring Data JPA;
+    Hibernate; Maven; Oracle or MySQL; JUnit and Mockito; experience with Jenkins pipelines. You
+    will maintain existing services and add new REST endpoints for internal teams.
+- id: frontend-react
+  kind: mismatch (frontend)
+  job: |
+    Frontend Engineer (React). An unnamed design-led startup needs a frontend engineer.
+    Requirements: 2+ years building React applications with TypeScript; state management with
+    Redux or Zustand; CSS and design systems; accessibility (WCAG); testing with Jest and
+    Playwright; performance tuning of web apps. Nice to have: Next.js, Figma, GraphQL.
+- id: devops
+  kind: partial match (infra)
+  job: |
+    DevOps Engineer. An unnamed SaaS company wants an engineer to run its cloud platform.
+    Requirements: AWS (EC2, ECS, IAM, VPC); infrastructure as code with Terraform; CI/CD with
+    GitHub Actions; Docker; monitoring with Prometheus and Grafana; Linux administration;
+    scripting in Python or Bash. You will improve reliability and reduce cloud costs.
+- id: data-engineer
+  kind: partial match (data)
+  job: |
+    Data Engineer. An unnamed analytics company is hiring a data engineer to build batch and
+    streaming pipelines. Requirements: Python and SQL; Apache Spark; Airflow; data modelling for
+    a warehouse such as Snowflake or BigQuery; PostgreSQL; experience with large tables and query
+    optimisation. Nice to have: Kafka, dbt, AWS.
+- id: ml-engineer
+  kind: partial match (classic ML)
+  job: |
+    Machine Learning Engineer. An unnamed health-tech company needs an ML engineer to train and
+    deploy models. Requirements: Python; PyTorch or TensorFlow; scikit-learn; feature engineering;
+    model serving with FastAPI; MLOps tools such as MLflow; experience with LLMs is a plus.
+    You will work with clinicians to turn data into reliable predictions.
+- id: chatbot
+  kind: strong match (support bot)
+  job: |
+    Conversational AI Engineer at Zentrovale Dynamics. Build and improve our customer support
+    chatbot. Requirements: Python; OpenAI GPT or Gemini; retrieval over a knowledge base;
+    prompt engineering; evaluating answer quality; REST APIs; working with support teams to
+    reduce ticket volume. Nice to have: LangGraph, multi-step agents, analytics dashboards.
+- id: senior-overreach
+  kind: seniority mismatch (must not inflate)
+  job: |
+    Staff Software Engineer. An unnamed public company is hiring a staff engineer with 10+ years
+    of experience to set technical direction across teams. Requirements: led architecture for
+    large distributed systems; managed and mentored engineering teams; owned budgets and hiring;
+    deep expertise in Python or Go; experience presenting to executives.
+- id: generic-sde
+  kind: generic posting
+  job: |
+    Software Development Engineer I. An unnamed e-commerce company is hiring entry-level SDEs.
+    Requirements: strong data structures and algorithms; one of Python, Java or C++; problem
+    solving shown through competitive programming or projects; understanding of databases and
+    REST APIs; willingness to learn. You will build features across the stack.
+- id: ai-automation
+  kind: strong match (media AI)
+  job: |
+    AI Automation Engineer. An unnamed media startup wants an engineer to automate content
+    production with generative AI. Requirements: Python; text-to-speech and video generation
+    APIs such as ElevenLabs or Google Veo; OpenAI image generation; building backend pipelines
+    that orchestrate multi-step generation; AWS. Nice to have: prompt caching, cost control.
+- id: keyword-stuffed
+  kind: keyword-heavy posting
+  job: |
+    Full Stack AI Engineer. Requirements: Python, FastAPI, Django, Flask, Node.js, React, Vue,
+    Angular, TypeScript, PostgreSQL, MongoDB, Redis, Kafka, RabbitMQ, Docker, Kubernetes,
+    Terraform, AWS, GCP, Azure, LangChain, LangGraph, LlamaIndex, OpenAI, Gemini, Claude,
+    Pinecone, Weaviate, RAG, fine-tuning, MLOps. An unnamed agency needs someone who can do it all.
