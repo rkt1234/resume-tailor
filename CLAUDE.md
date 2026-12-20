@@ -12,7 +12,8 @@ Gemini is the LLM, Tavily does company research.
 - Python 3.12, `uv` for dependencies
 - FastAPI + Uvicorn, Pydantic v2, pydantic-settings
 - LangGraph (`StateGraph`, `interrupt`, `Command`) + `langchain-google-genai`
-- LLM: `gemini-2.5-flash` (WRITER_MODEL), `gemini-2.5-pro` (CRITIC_MODEL); embeddings `text-embedding-004`
+- LLM: `gemini-2.5-flash` for WRITER_MODEL and CRITIC_MODEL (`gemini-2.5-pro` is closed to new
+  users; 3.x flash models were 20-70s per call when checked 2026-12-20). No embeddings (see below).
 - Tavily (web search), Redis 7 (pub/sub progress + cache), PostgreSQL 16 + SQLAlchemy 2 async + Alembic (asyncpg)
 - `langgraph-checkpoint-postgres` (`AsyncPostgresSaver`)
 - Jinja2 LaTeX template + Tectonic; `pypdf` for page count
@@ -67,6 +68,16 @@ thread_id = run_id. Postgres checkpointer.
 - PDF upload parsing: LLM fills `ParsedResume` (lists, no dicts); code assigns ids via `to_master()`.
 - Tectonic is XeTeX: `\pdfgentounicode` is guarded with `\ifdefined` (XeTeX emits Unicode natively).
 - `make test` starts the compose `test` profile (Postgres :55432, Redis :56379); `make test-unit` needs nothing.
+
+## Decisions in Phase 2
+- NO embeddings (user decision 2026-12-20): `search_resume` = keyword overlap after synonym
+  normalisation (`app/guardrails/ats.py` + `data/synonyms.yaml`). No `bullet_embeddings` table.
+- Nodes are `async def node(state, deps)`; `app/agent/deps.py` `AgentDeps` carries settings, chat
+  factory, resume loader, storage. Tests swap `deps.chat` for `tests/fakes.py` `FakeChatModel`.
+- Every node is wrapped (graph.py `_wrap`): logs run_id/node/duration_ms, raises `NodeFailure(node)`.
+- LLM-facing schemas avoid dicts (`ResumeDraft`, `ParsedResume`); code converts and copies headers.
+- Checkpointer serde allowlist = `CHECKPOINT_TYPES` in schemas.py — add new state models there.
+- Header contact order is fixed in code (jsonb loses key order).
 
 ## API
 All endpoints except `/health` need `X-API-Key`. Errors: `{"error": {"code": "...", "message": "..."}}`.

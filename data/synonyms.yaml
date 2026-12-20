@@ -1,0 +1,38 @@
+# Variant -> canonical term. Applied after lowercasing and stripping punctuation
+# (app/guardrails/ats.py). Multi-word variants are fine. Keep canonical terms lowercase.
+postgres: postgresql
+psql: postgresql
+k8s: kubernetes
+gcp: google cloud
+google cloud platform: google cloud
+aws cloud: aws
+amazon web services: aws
+llm: large language model
+llms: large language model
+genai: generative ai
+gen ai: generative ai
+js: javascript
+nodejs: node.js
+node: node.js
+ts: typescript
+py: python
+ml: machine learning
+nlp: natural language processing
+ci cd: ci/cd
+cicd: ci/cd
+github actions ci: github actions
+rest api: rest apis
+restful apis: rest apis
+restful api: rest apis
+function calling: tool calling
+tool/function calling: tool calling
+function-calling: tool calling
+rag pipelines: rag
+retrieval augmented generation: rag
+retrieval-augmented generation: rag
+vector database: vector databases
+vector db: vector databases
+mongo: mongodb
+elastic search: elasticsearch
+open ai: openai
+gpt: openai gpt

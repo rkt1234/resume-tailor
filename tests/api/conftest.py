@@ -3,6 +3,7 @@
 import os
 import subprocess
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -30,7 +31,10 @@ def migrated_db() -> str:
 
 
 @pytest.fixture
-async def live_app(migrated_db: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastAPI]:
+async def live_app(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> AsyncIterator[FastAPI]:
+    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("DATABASE_URL", migrated_db)
     monkeypatch.setenv("REDIS_URL", TEST_REDIS_URL or "")
     get_settings.cache_clear()

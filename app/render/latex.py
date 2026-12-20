@@ -16,7 +16,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pypdf import PdfReader
 
-from app.agent.schemas import MasterResume
+from app.agent.schemas import MasterResume, TailoredResume
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 TEMPLATE_NAME = "resume.tex.j2"
@@ -137,6 +137,28 @@ def document_from_master(resume: MasterResume) -> ResumeDocument:
     )
 
 
+def document_from_tailored(tailored: TailoredResume, master: MasterResume) -> ResumeDocument:
+    """Tailored summary, bullets and skills; name, contact, education, achievements from master."""
+    base = document_from_master(master)
+    base.summary = tailored.summary.text
+    base.skills = {k: list(v) for k, v in tailored.skills.items()} or base.skills
+    base.experience = [
+        Entry(
+            heading=e.title,
+            dates=e.dates,
+            subheading=e.company,
+            tech=list(e.tech),
+            bullets=[b.text for b in e.bullets],
+        )
+        for e in tailored.experience
+    ]
+    base.projects = [
+        Entry(heading=p.name, tech=list(p.tech), link=p.link, bullets=[b.text for b in p.bullets])
+        for p in tailored.projects
+    ]
+    return base
+
+
 # ---------------------------------------------------------------------------------------------
 # Template
 # ---------------------------------------------------------------------------------------------
@@ -144,11 +166,20 @@ def document_from_master(resume: MasterResume) -> ResumeDocument:
 _CONTACT_LABELS = {"linkedin": "LinkedIn", "github": "GitHub", "leetcode": "LeetCode", "gfg": "GFG"}
 
 
+# Postgres jsonb does not keep dict key order, so the header uses a fixed order instead.
+_CONTACT_ORDER = ["phone", "email", "location", "linkedin", "github", "website", "leetcode", "gfg"]
+
+
+def _contact_rank(key: str) -> tuple[int, str]:
+    return (_CONTACT_ORDER.index(key) if key in _CONTACT_ORDER else len(_CONTACT_ORDER), key)
+
+
 def contact_lines(contact: dict[str, str]) -> list[list[tuple[str, str | None]]]:
     """Two header lines of (label, url) pairs: plain details first, then profile links."""
     details: list[tuple[str, str | None]] = []
     links: list[tuple[str, str | None]] = []
-    for key, value in contact.items():
+    for key in sorted(contact, key=_contact_rank):
+        value = contact[key]
         if key == "email":
             details.append((value, f"mailto:{value}"))
         elif value.startswith(("http://", "https://")):

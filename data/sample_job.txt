@@ -1,0 +1,34 @@
+Backend Engineer, GenAI Platform (fictional sample posting for demos and tests)
+Company: Lumen Ledger (fictional)
+Location: Bengaluru, hybrid
+
+About the team
+Lumen Ledger builds an AI assistant that helps small businesses reconcile invoices and payments.
+Our GenAI Platform team owns the Python services that call large language models, the agent
+workflows that read invoices and bank statements, and the APIs our web and mobile apps use.
+
+What you will do
+- Design and ship FastAPI microservices that call LLMs (OpenAI GPT and Google Gemini) with
+  structured outputs and tool/function calling.
+- Build multi-step agent workflows with LangGraph, including human-in-the-loop review steps.
+- Build retrieval (RAG) over invoices and receipts using embeddings and a vector database.
+- Own PostgreSQL schemas and query performance for tables with millions of rows; use Redis for
+  caching and rate limiting.
+- Containerize services with Docker and deploy them on Kubernetes (EKS) in AWS.
+- Set up CI/CD with GitHub Actions and keep prompt and model costs under control (prompt caching,
+  smaller models where possible).
+- Work with product and design to turn fuzzy ideas into reliable features.
+
+Requirements
+- 2+ years of professional backend experience in Python.
+- Hands-on experience with FastAPI or Flask and REST API design.
+- Experience shipping LLM-powered features to production (OpenAI or Gemini APIs, prompt engineering).
+- Solid PostgreSQL skills, including indexing and query optimization.
+- Experience with Docker and Kubernetes.
+- Experience deploying on AWS.
+
+Nice to have
+- LangChain or LangGraph agents, tool calling, RAG and vector databases such as Pinecone.
+- Payments or fintech domain experience.
+- Redis, Celery or other queue systems.
+- Experience with observability tools (structured logging, tracing).

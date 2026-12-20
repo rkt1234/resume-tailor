@@ -13,15 +13,18 @@ class LLMNotConfiguredError(RuntimeError):
 
 
 def make_chat_model(
-    settings: Settings, model: str, temperature: float = 0.0
+    settings: Settings, model: str, temperature: float | None = None
 ) -> ChatGoogleGenerativeAI:
+    """A Gemini chat model. `temperature` is only sent when given (Gemini 2.5 Flash uses fixed
+    sampling defaults and warns if it is set)."""
     key = settings.google_api_key.get_secret_value()
     if not key:
         raise LLMNotConfiguredError("GOOGLE_API_KEY is not set; add it to .env")
+    extra = {} if temperature is None else {"temperature": temperature}
     return ChatGoogleGenerativeAI(
         model=model,
-        temperature=temperature,
         google_api_key=key,
         max_retries=2,
         timeout=60,
+        **extra,
     )

@@ -4,10 +4,11 @@ Bullet text may contain `**bold**` spans, mirroring the bold lead phrases in the
 resume. The renderer escapes the text first and only then turns `**...**` into \\textbf{...}.
 """
 
+import operator
 from collections.abc import Iterator
-from typing import Literal
+from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, HttpUrl
 
 BulletSection = Literal["experience", "project", "skills", "summary", "achievement"]
 
@@ -162,3 +163,185 @@ class ParsedResume(BaseModel):
                 for i, t in enumerate(self.achievements, 1)
             ],
         )
+
+
+# --- Job analysis, research and matching (PRD "Graph state and data models") ------------------
+
+
+class JobAnalysis(BaseModel):
+    title: str
+    company: str | None = None
+    seniority: str
+    must_have: list[str]
+    nice_to_have: list[str]
+    keywords: list[str] = Field(description="<= 40 ATS keywords, normalised lowercase")
+    needs_research: bool
+    research_reason: str
+
+
+class CompanyContext(BaseModel):
+    summary: str
+    tech_hints: list[str]
+    sources: list[HttpUrl]
+
+
+class RequirementMatch(BaseModel):
+    requirement: str
+    priority: Literal["must", "nice"]
+    status: Literal["matched", "partial", "missing"]
+    evidence_ids: list[str]
+
+
+class MatchReport(BaseModel):
+    """Final structured answer of match_requirements (wraps the list for structured output)."""
+
+    matches: list[RequirementMatch]
+
+
+class ClarifyQuestion(BaseModel):
+    id: str
+    requirement: str
+    question: str
+
+
+class ClarifyAnswer(BaseModel):
+    question_id: str
+    answer: Literal["yes", "no", "skip"]
+    evidence: str | None = Field(default=None, max_length=300)  # required when answer == "yes"
+
+
+class ConfirmedFact(BaseModel):
+    id: str  # "uc-1"
+    requirement: str
+    text: str
+
+
+# --- Tailored resume --------------------------------------------------------------------------
+
+
+class TailoredBullet(BaseModel):
+    text: str
+    source_ids: list[str] = Field(description=">= 1; resume bullet ids or confirmed fact ids")
+
+
+class TailoredExperience(BaseModel):
+    """Header fields are copied verbatim from the master resume by code, never by the LLM."""
+
+    company: str
+    title: str
+    dates: str
+    tech: list[str] = []
+    bullets: list[TailoredBullet]
+
+
+class TailoredProject(BaseModel):
+    name: str
+    tech: list[str] = []
+    link: str | None = None
+    bullets: list[TailoredBullet]
+
+
+class TailoredResume(BaseModel):
+    summary: TailoredBullet
+    experience: list[TailoredExperience]
+    projects: list[TailoredProject]
+    skills: dict[str, list[str]]
+
+
+class SkillGroup(BaseModel):
+    category: str
+    items: list[str]
+
+
+class DraftSection(BaseModel):
+    index: int = Field(description="0-based index of the role/project in the master resume")
+    bullets: list[TailoredBullet]
+
+
+class ResumeDraft(BaseModel):
+    """What the writer LLM returns. `to_tailored()` copies headers from the master resume."""
+
+    summary: TailoredBullet
+    experience: list[DraftSection]
+    projects: list[DraftSection]
+    skills: list[SkillGroup]
+
+    def to_tailored(self, master: MasterResume) -> TailoredResume:
+        def pick(sections: list[DraftSection], count: int) -> dict[int, list[TailoredBullet]]:
+            return {s.index: s.bullets for s in sections if 0 <= s.index < count and s.bullets}
+
+        exp = pick(self.experience, len(master.experience))
+        proj = pick(self.projects, len(master.projects))
+        return TailoredResume(
+            summary=self.summary,
+            experience=[
+                TailoredExperience(
+                    company=e.company, title=e.title, dates=e.dates, tech=e.tech, bullets=exp[i]
+                )
+                for i, e in enumerate(master.experience)
+                if i in exp
+            ],
+            projects=[
+                TailoredProject(name=p.name, tech=p.tech, link=p.link, bullets=proj[i])
+                for i, p in enumerate(master.projects)
+                if i in proj
+            ],
+            skills={g.category: g.items for g in self.skills if g.items},
+        )
+
+
+class RejectedClaim(BaseModel):
+    text: str
+    reason: str
+
+
+class Critique(BaseModel):
+    passed: bool
+    ats_coverage: float  # 0..1
+    missing_keywords: list[str]
+    rejected_claims: list[RejectedClaim]
+    est_lines: int
+    feedback: list[str]
+
+
+# --- Graph state ------------------------------------------------------------------------------
+
+
+class AgentState(TypedDict, total=False):
+    run_id: str
+    resume_id: str  # input: which stored resume to load
+    job_url: str | None  # input: fetched by load_inputs when job_text is empty
+    resume: MasterResume
+    job_text: str
+    job: JobAnalysis | None
+    company: CompanyContext | None
+    matches: list[RequirementMatch]
+    confirmed: list[ConfirmedFact]
+    draft: TailoredResume | None
+    critiques: Annotated[list[Critique], operator.add]
+    revision: int
+    best_draft: TailoredResume | None
+    artifacts: dict[str, str]  # pdf, tex, report -> storage keys
+    events: Annotated[list[str], operator.add]
+
+
+# Types the LangGraph checkpointer may deserialize (its msgpack allowlist).
+CHECKPOINT_TYPES: list[type] = [
+    Bullet,
+    Experience,
+    Project,
+    Education,
+    MasterResume,
+    JobAnalysis,
+    CompanyContext,
+    RequirementMatch,
+    ClarifyQuestion,
+    ClarifyAnswer,
+    ConfirmedFact,
+    TailoredBullet,
+    TailoredExperience,
+    TailoredProject,
+    TailoredResume,
+    RejectedClaim,
+    Critique,
+]

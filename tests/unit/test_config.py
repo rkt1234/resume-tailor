@@ -22,7 +22,7 @@ def test_defaults_match_prd(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.ats_threshold == 0.75
     assert s.max_tool_calls == 12
     assert s.writer_model == "gemini-2.5-flash"
-    assert s.critic_model == "gemini-2.5-pro"
+    assert s.critic_model == "gemini-2.5-flash"
 
 
 def test_secrets_are_not_printed() -> None:

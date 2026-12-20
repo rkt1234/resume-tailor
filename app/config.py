@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     api_keys: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["dev-key-1"])
 
     writer_model: str = "gemini-2.5-flash"
-    critic_model: str = "gemini-2.5-pro"
+    # PRD default was gemini-2.5-pro; it is closed to new API users (checked 2026-12-20).
+    critic_model: str = "gemini-2.5-flash"
     max_revisions: int = 3
     ats_threshold: float = 0.75
     max_tool_calls: int = 12

@@ -1,0 +1,84 @@
+"""The LangGraph StateGraph.
+
+Phase 2 (linear):  load_inputs -> analyze_job -> match_requirements -> write_resume -> render_pdf
+Later phases add the research branch, clarify_gaps (interrupt) and the critique loop.
+thread_id = run_id, so the checkpointer can pause/resume and retry a run.
+"""
+
+import time
+from collections.abc import Awaitable, Callable
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from app.agent.deps import AgentDeps
+from app.agent.nodes.analyze_job import analyze_job
+from app.agent.nodes.load_inputs import load_inputs
+from app.agent.nodes.match_requirements import match_requirements
+from app.agent.nodes.render_pdf import render_pdf
+from app.agent.nodes.write_resume import write_resume
+from app.agent.schemas import CHECKPOINT_TYPES, AgentState
+from app.log import get_logger
+
+NodeFn = Callable[[AgentState, AgentDeps], Awaitable[AgentState]]
+log = get_logger("agent")
+
+
+class NodeFailure(RuntimeError):
+    """Raised when a node errors; carries the node name for runs.error."""
+
+    def __init__(self, node: str, error: Exception) -> None:
+        super().__init__(f"{node}: {error}")
+        self.node = node
+        self.error = error
+
+
+def _wrap(name: str, fn: NodeFn, deps: AgentDeps) -> Callable[[AgentState], Awaitable[AgentState]]:
+    async def node(state: AgentState) -> AgentState:
+        started = time.perf_counter()
+        run_id = state.get("run_id")
+        try:
+            update = await fn(state, deps)
+        except Exception as exc:
+            ms = round((time.perf_counter() - started) * 1000)
+            log.error("node_failed", run_id=run_id, node=name, duration_ms=ms, error=str(exc))
+            raise NodeFailure(name, exc) from exc
+        ms = round((time.perf_counter() - started) * 1000)
+        log.info("node_done", run_id=run_id, node=name, duration_ms=ms)
+        return update
+
+    return node
+
+
+NODES: list[tuple[str, NodeFn]] = [
+    ("load_inputs", load_inputs),
+    ("analyze_job", analyze_job),
+    ("match_requirements", match_requirements),
+    ("write_resume", write_resume),
+    ("render_pdf", render_pdf),
+]
+
+
+def build_graph(deps: AgentDeps) -> StateGraph:
+    graph = StateGraph(AgentState)
+    for name, fn in NODES:
+        # mypy cannot infer LangGraph's generic node protocol for a TypedDict state
+        graph.add_node(name, _wrap(name, fn, deps))  # type: ignore[call-overload]
+    graph.add_edge(START, "load_inputs")
+    graph.add_edge("load_inputs", "analyze_job")
+    graph.add_edge("analyze_job", "match_requirements")
+    graph.add_edge("match_requirements", "write_resume")
+    graph.add_edge("write_resume", "render_pdf")
+    graph.add_edge("render_pdf", END)
+    return graph
+
+
+def make_serializer() -> JsonPlusSerializer:
+    """Checkpoint serializer that may only revive our own schema classes."""
+    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
+
+
+def compile_graph(deps: AgentDeps, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
+    return build_graph(deps).compile(checkpointer=checkpointer)

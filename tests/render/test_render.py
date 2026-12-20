@@ -155,3 +155,19 @@ def test_hopeless_resume_returns_with_warning() -> None:
     assert result.pages > 1
     assert len(result.dropped) == 4
     assert result.warnings and "pages" in result.warnings[0]
+
+
+def test_contact_order_does_not_depend_on_dict_order() -> None:
+    from app.render.latex import contact_lines
+
+    scrambled = {
+        "gfg": "https://g.fg/x",
+        "email": "a@b.com",
+        "linkedin": "https://linkedin.com/in/x",
+        "phone": "+91 1",
+        "github": "https://github.com/x",
+        "leetcode": "https://leetcode.com/x",
+    }
+    lines = contact_lines(scrambled)
+    assert [label for label, _ in lines[0]] == ["+91 1", "a@b.com"]
+    assert [label for label, _ in lines[1]] == ["LinkedIn", "GitHub", "LeetCode", "GFG"]
