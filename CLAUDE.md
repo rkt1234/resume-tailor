@@ -58,6 +58,16 @@ thread_id = run_id. Postgres checkpointer.
 - Rate limit: 10 run creations / key / hour → 429. Tectonic compile timeout 30s, shell-escape off.
 - Every string into LaTeX goes through `latex_escape()`.
 
+## Data conventions (decided in Phase 1)
+- Bullet text may contain `**bold**` (mirrors the real resume). Renderer escapes first, then bolds.
+  Strip `**` before keyword matching (`strip_markup`).
+- Schema additions beyond the PRD: `Experience.tech`, `Project.tech/link`, `Education.details`,
+  `MasterResume.achievements` (Bullet section "achievement") — the real resume has these.
+- Citable ids: `exp{N}-b{M}`, `proj{N}-b{M}`, `ach-{N}`, `summary`, `skills-<slug>` (see `iter_bullets`).
+- PDF upload parsing: LLM fills `ParsedResume` (lists, no dicts); code assigns ids via `to_master()`.
+- Tectonic is XeTeX: `\pdfgentounicode` is guarded with `\ifdefined` (XeTeX emits Unicode natively).
+- `make test` starts the compose `test` profile (Postgres :55432, Redis :56379); `make test-unit` needs nothing.
+
 ## API
 All endpoints except `/health` need `X-API-Key`. Errors: `{"error": {"code": "...", "message": "..."}}`.
 

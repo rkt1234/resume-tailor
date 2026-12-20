@@ -1,0 +1,236 @@
+{
+  "name": "Ravikant Tiwari",
+  "contact": {
+    "phone": "+91-00000-00000",
+    "email": "candidate@example.com",
+    "linkedin": "https://www.linkedin.com/example_user/",
+    "github": "https://github.com/example_user/",
+    "leetcode": "https://leetcode.com/example_user/",
+    "gfg": "https://auth.geeksforgeeks.org/example_user/"
+  },
+  "summary": "**Backend & GenAI Engineer** with 2+ years of production experience building Python backend systems and LLM-powered product features. Hands-on with OpenAI GPT, Gemini and ElevenLabs integrations, prompt engineering and prompt caching, AI-driven content automation, and AWS deployment. Strong foundation in scalable APIs, database and cache optimization, and payment systems. Interested in RAG pipelines, tool-using agents, and production-grade GenAI systems.",
+  "experience": [
+    {
+      "company": "InkPen Labs Pvt. Ltd.",
+      "title": "Software Development Engineer",
+      "dates": "Aug 2025 – Present",
+      "tech": [
+        "Python",
+        "FastAPI",
+        "OpenAI GPT",
+        "ElevenLabs",
+        "AWS",
+        "PostgreSQL",
+        "MongoDB"
+      ],
+      "bullets": [
+        {
+          "id": "exp1-b1",
+          "section": "experience",
+          "text": "**Built AI content automation pipelines**: Developed internal tools that turn scripts into AI-generated audio and video using **ElevenLabs** (text-to-speech) and **Google Veo** (Gemini API), orchestrating multi-stage generation through backend services and reducing the content team’s manual workload by **30%**.",
+          "tags": [
+            "Gemini API",
+            "Text-to-Speech",
+            "ElevenLabs",
+            "Google Veo",
+            "Gemini"
+          ]
+        },
+        {
+          "id": "exp1-b2",
+          "section": "experience",
+          "text": "**Engineered GenAI growth features with prompt caching**: Built **GPT**-powered image-generation flows for festival-themed photoshoots across multiple scene prompts; structured prompts with a fixed prefix and variable content at the end to reach **30% prompt cache hits**, cutting LLM cost and latency.",
+          "tags": [
+            "Prompt Caching",
+            "Caching"
+          ]
+        },
+        {
+          "id": "exp1-b3",
+          "section": "experience",
+          "text": "**Shipped AI personalization at scale**: Built name-based personalized ringtone generation whose ad campaigns held the **lowest cost-per-trial for 2–3 months** and drove new subscriptions.",
+          "tags": []
+        },
+        {
+          "id": "exp1-b4",
+          "section": "experience",
+          "text": "**Built the Autopay recurring-payment system**: Implemented PhonePe mandate creation and the first-debit flow; the system now handles **7K mandate setups daily** and enables automated monthly billing for subscribers.",
+          "tags": []
+        },
+        {
+          "id": "exp1-b5",
+          "section": "experience",
+          "text": "**Deployed and operated cloud workloads on AWS**: Owned end-to-end deployment of the core application on **EC2** and **ECS** based on workload needs, containerized with **Docker** and served via **Nginx** as a reverse proxy.",
+          "tags": [
+            "AWS",
+            "EC2",
+            "ECS",
+            "Docker",
+            "Nginx"
+          ]
+        }
+      ]
+    },
+    {
+      "company": "Superbolt Technologies Pvt. Ltd.",
+      "title": "Software Development Engineer",
+      "dates": "Nov 2024 – Jul 2025",
+      "tech": [
+        "Python",
+        "FastAPI",
+        "Flask",
+        "OpenAI",
+        "PostgreSQL"
+      ],
+      "bullets": [
+        {
+          "id": "exp2-b1",
+          "section": "experience",
+          "text": "**Automated in-app chat support with an LLM**: Built an **OpenAI**-powered support chatbot on top of the company **knowledge base**, so users got instant answers on app usage and raising refunds instead of waiting for the support team.",
+          "tags": [
+            "OpenAI"
+          ]
+        },
+        {
+          "id": "exp2-b2",
+          "section": "experience",
+          "text": "**Built AI-powered error alerting**: Used an **LLM** to analyze application error logs (e.g. payment failures, profile-loading errors), summarize the likely cause, and raise real-time **Slack alerts** for faster debugging.",
+          "tags": []
+        },
+        {
+          "id": "exp2-b3",
+          "section": "experience",
+          "text": "**Optimized database performance by 40%**: Applied targeted indexing on a PostgreSQL table with **200K+ records**, stabilizing CPU utilization and reducing average query response time by 40%.",
+          "tags": [
+            "PostgreSQL"
+          ]
+        }
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Resume Tailor Agent – Agentic AI",
+      "tech": [
+        "LangGraph",
+        "Gemini",
+        "Tavily",
+        "FastAPI",
+        "LaTeX"
+      ],
+      "link": "https://github.com/example_user//resume-tailor",
+      "bullets": [
+        {
+          "id": "proj1-b1",
+          "section": "project",
+          "text": "Built an **agentic resume-tailoring system** with **LangGraph** that reads a job posting, decides when to research the company via **web search**, and matches requirements against the candidate’s resume using **tool/function calling**.",
+          "tags": [
+            "Tool/Function Calling",
+            "LangGraph",
+            "Web Search"
+          ]
+        },
+        {
+          "id": "proj1-b2",
+          "section": "project",
+          "text": "Added **human-in-the-loop** clarification with LangGraph interrupts, so the agent pauses to confirm skills missing from the resume instead of inventing them.",
+          "tags": [
+            "LangGraph",
+            "Human-in-the-Loop"
+          ]
+        },
+        {
+          "id": "proj1-b3",
+          "section": "project",
+          "text": "Implemented a **writer–critic self-correction loop** with an ATS keyword-coverage check and a **hallucination guardrail** that rejects unsupported claims; outputs a one-page LaTeX PDF via a FastAPI endpoint.",
+          "tags": [
+            "FastAPI",
+            "LaTeX"
+          ]
+        }
+      ]
+    }
+  ],
+  "skills": {
+    "GenAI & LLMs": [
+      "LLM Applications",
+      "OpenAI GPT",
+      "Gemini API",
+      "Prompt Engineering",
+      "Prompt Caching",
+      "Structured Outputs",
+      "RAG",
+      "Embeddings",
+      "Semantic Search",
+      "Vector Databases (Pinecone)",
+      "Document Chunking",
+      "OCR",
+      "Tool/Function Calling"
+    ],
+    "Agentic AI": [
+      "LangChain",
+      "LangGraph",
+      "Stateful Workflows",
+      "Agent Orchestration",
+      "Multi-Step Agents",
+      "Human-in-the-Loop",
+      "Self-Correction Loops",
+      "Web Search (Tavily)"
+    ],
+    "Multimodal AI": [
+      "Text-to-Speech (ElevenLabs)",
+      "Video Generation (Google Veo)",
+      "AI Image Generation"
+    ],
+    "Programming": [
+      "Python",
+      "Java",
+      "C++",
+      "JavaScript (Node.js)"
+    ],
+    "Backend & Data": [
+      "FastAPI",
+      "Flask",
+      "Express",
+      "REST APIs",
+      "Microservices",
+      "PostgreSQL",
+      "MongoDB",
+      "DynamoDB",
+      "Elasticsearch",
+      "Caching"
+    ],
+    "Cloud & DevOps": [
+      "AWS (EC2, ECS)",
+      "Docker",
+      "Nginx",
+      "GitHub",
+      "Postman",
+      "Github Actions"
+    ]
+  },
+  "education": [
+    {
+      "institution": "Indian Institute of Information Technology, Kalyani",
+      "degree": "B.Tech. in Computer Science and Engineering",
+      "dates": "Dec 2020 – May 2024",
+      "details": "CGPA: 8.07/10"
+    }
+  ],
+  "achievements": [
+    {
+      "id": "ach-1",
+      "section": "achievement",
+      "text": "Solved **340+** Data Structures and Algorithms problems on LeetCode, mainly in C++.",
+      "tags": [
+        "C++"
+      ]
+    },
+    {
+      "id": "ach-2",
+      "section": "achievement",
+      "text": "Earned LeetCode **100 Days Badge (2023)** and **50 Days Badges (2023, 2024)** for consistent daily problem solving.",
+      "tags": []
+    }
+  ]
+}

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from redis.asyncio import Redis
 
-from app.api import health
+from app.api import health, resumes
 from app.api.errors import install_error_handlers
 from app.config import get_settings
 from app.db.session import make_engine, make_session_factory
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Resume Tailor Agent", version="0.1.0", lifespan=lifespan)
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(resumes.router)
     return app
 
 

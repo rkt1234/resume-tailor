@@ -38,9 +38,14 @@ WORKDIR /app
 COPY --chown=app:app . .
 RUN mkdir -p /app/artifacts && chown app:app /app /app/artifacts
 USER app
-# Warm Tectonic's package cache at build time so runtime compiles need no network.
-RUN mkdir -p /tmp/warm && printf '\\documentclass{article}\\begin{document}warm\\end{document}\n' \
-        > /tmp/warm/w.tex \
-    && tectonic -X compile /tmp/warm/w.tex --outdir /tmp/warm && rm -rf /tmp/warm
+# Warm Tectonic's package cache with the real template, so runtime compiles need no network
+# and stay well inside the 30 s compile timeout.
+RUN mkdir -p /tmp/warm && python -c "import json; \
+from app.agent.schemas import MasterResume; \
+from app.render.latex import document_from_master, render_tex; \
+r = MasterResume.model_validate(json.load(open('data/sample_resume.json'))); \
+open('/tmp/warm/resume.tex', 'w').write(render_tex(document_from_master(r)))" \
+    && tectonic -X compile --untrusted /tmp/warm/resume.tex --outdir /tmp/warm \
+    && rm -rf /tmp/warm
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
