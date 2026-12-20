@@ -1,0 +1,542 @@
+"""The graph's nodes, in the order they run:
+
+load_inputs -> analyze_job -> [research_company] -> match_requirements -> clarify_gaps
+-> write_resume -> render_pdf
+
+Every node is `async def node(state, deps) -> state update`. app/graph.py wires them together.
+"""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import trafilatura
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.tools import BaseTool
+from langgraph.types import interrupt
+from pydantic import BaseModel
+
+from app.deps import AgentDeps, Role
+from app.latex import LatexCompileError, document_from_tailored, render_to_fit
+from app.log import get_logger
+from app.models import (
+    AgentState,
+    ClarifyAnswer,
+    ClarifyQuestion,
+    CompanyContext,
+    ConfirmedFact,
+    Critique,
+    JobAnalysis,
+    MasterResume,
+    MatchReport,
+    RequirementMatch,
+    ResumeDraft,
+    bullet_index,
+)
+from app.tools import make_resume_tools, make_tavily_tool
+from app.web_search import WebSearchError
+
+log = get_logger("agent")
+
+
+# ==============================================================================================
+# Small helpers shared by the nodes.
+# ==============================================================================================
+
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "templates"
+
+
+class NodeError(RuntimeError):
+    """A node failed in a way the user should see (stored as runs.error)."""
+
+
+def load_prompt(name: str) -> str:
+    return (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
+
+
+def job_block(job_text: str) -> str:
+    """Untrusted job text, delimited so the system prompt can say 'this is data'."""
+    safe = job_text.replace("</job_posting>", "</job posting>")
+    return f"<job_posting>\n{safe}\n</job_posting>"
+
+
+def messages(system: str, human: str) -> list[BaseMessage]:
+    return [SystemMessage(content=system), HumanMessage(content=human)]
+
+
+async def structured_call[M: BaseModel](
+    deps: AgentDeps, role: Role, schema: type[M], msgs: list[BaseMessage]
+) -> M:
+    """One LLM call that must return `schema` (Gemini structured output)."""
+    result = await deps.chat(role).with_structured_output(schema).ainvoke(msgs)
+    if not isinstance(result, schema):
+        raise NodeError(f"model did not return a {schema.__name__}")
+    return result
+
+
+# ==============================================================================================
+# load_inputs: load the master resume by id; take the pasted job text or fetch it from a URL.
+# ==============================================================================================
+
+MIN_JOB_CHARS = 200
+MAX_JOB_CHARS = 20_000
+
+
+class JobTextError(NodeError):
+    pass
+
+
+def validate_job_text(text: str) -> str:
+    """Reject job text under 200 or over 20,000 characters (the API maps this to 422)."""
+    text = text.strip()
+    if len(text) < MIN_JOB_CHARS:
+        raise JobTextError(f"job text is too short ({len(text)} chars; need at least 200)")
+    if len(text) > MAX_JOB_CHARS:
+        raise JobTextError(f"job text is too long ({len(text)} chars; max 20,000)")
+    return text
+
+
+async def fetch_job_text(url: str, deps: AgentDeps) -> str:
+    """GET the page (10 s timeout) and pull the main text out with trafilatura."""
+    fail = "could not fetch the job posting from that URL; paste the job text instead"
+    try:
+        async with deps.http() as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise JobTextError(fail) from exc
+    text = trafilatura.extract(resp.text) or ""
+    if not text.strip():
+        raise JobTextError(fail)
+    return text
+
+
+async def load_inputs(state: AgentState, deps: AgentDeps) -> AgentState:
+    resume = await deps.load_resume(state["resume_id"])
+    if resume is None:
+        raise NodeError(f"resume {state['resume_id']} not found")
+
+    job_text = state.get("job_text") or ""
+    job_url = state.get("job_url")
+    if not job_text and job_url:
+        job_text = await fetch_job_text(job_url, deps)
+
+    return {
+        "resume": resume,
+        "job_text": validate_job_text(job_text),
+        "revision": 0,
+        "events": ["load_inputs: done"],
+    }
+
+
+# ==============================================================================================
+# analyze_job: structured JobAnalysis (title, requirements, keywords, research decision).
+# ==============================================================================================
+
+MAX_KEYWORDS = 40
+
+
+def clean_keywords(keywords: list[str]) -> list[str]:
+    """Lowercase, trim, dedupe (keeping order), cap at 40."""
+    seen: list[str] = []
+    for kw in keywords:
+        k = " ".join(kw.lower().split())
+        if k and k not in seen:
+            seen.append(k)
+    return seen[:MAX_KEYWORDS]
+
+
+async def analyze_job(state: AgentState, deps: AgentDeps) -> AgentState:
+    job = await structured_call(
+        deps,
+        "writer",
+        JobAnalysis,
+        messages(load_prompt("analyze_job.v1"), job_block(state["job_text"])),
+    )
+    job = job.model_copy(update={"keywords": clean_keywords(job.keywords)})
+    return {"job": job, "events": [f"analyze_job: {job.title} (research={job.needs_research})"]}
+
+
+# ==============================================================================================
+# research_company: only reached when should_research says so. Gemini calls tavily_search
+# (at most 2 searches, enforced in code), then summarises into a CompanyContext.
+#
+# Tavily failures never fail the run: we log a warning and continue without research.
+# ==============================================================================================
+
+MAX_SEARCHES = 2
+
+
+def should_research(state: AgentState) -> str:
+    """Conditional edge after analyze_job: 'research' or 'skip'."""
+    job = state.get("job")
+    return "research" if job is not None and job.needs_research else "skip"
+
+
+def research_brief(job: JobAnalysis) -> str:
+    company = job.company or "unknown (infer it from the posting if you can)"
+    return f"Company: {company}\nRole: {job.title}\nWhy research: {job.research_reason}"
+
+
+def keep_cited_sources(ctx: CompanyContext, transcript: str) -> CompanyContext:
+    """Drop any source URL the searches did not actually return."""
+    sources = [u for u in ctx.sources if str(u) in transcript or str(u).rstrip("/") in transcript]
+    return ctx.model_copy(update={"sources": sources})
+
+
+async def research_company(state: AgentState, deps: AgentDeps) -> AgentState:
+    job = state["job"]
+    assert job is not None
+    if deps.web_search is None:
+        log.warning("research_skipped", run_id=state.get("run_id"), reason="no web search")
+        return {"company": None, "events": ["research_company: skipped (search not configured)"]}
+
+    msgs = messages(
+        load_prompt("research_company.v1"),
+        f"{research_brief(job)}\n\n{job_block(state['job_text'])}",
+    )
+    try:
+        msgs, searches = await run_tool_loop(
+            deps, [make_tavily_tool(deps.web_search)], msgs, MAX_SEARCHES
+        )
+    except WebSearchError as exc:
+        log.warning("research_failed", run_id=state.get("run_id"), error=str(exc))
+        return {"company": None, "events": ["research_company: search failed, continuing"]}
+    if searches == 0:
+        return {"company": None, "events": ["research_company: model made no searches"]}
+
+    msgs.append(HumanMessage(content="Now write the CompanyContext."))
+    ctx = await structured_call(deps, "writer", CompanyContext, msgs)
+    transcript = "\n".join(str(m.content) for m in msgs)
+    ctx = keep_cited_sources(ctx, transcript)
+    return {"company": ctx, "events": [f"research_company: {searches} searches"]}
+
+
+# ==============================================================================================
+# match_requirements: Gemini calls resume tools until every requirement is labelled.
+# Loop: the model asks for tool calls -> we run them -> feed results back. The tool budget
+# (MAX_TOOL_CALLS, default 12 per run) is enforced here in code, not left to the prompt. Then one
+# structured-output call turns the conversation into a MatchReport.
+# ==============================================================================================
+
+BUDGET_EXHAUSTED = "tool budget exhausted: label the remaining requirements with what you have"
+
+
+def requirements_prompt(job: JobAnalysis) -> str:
+    must = "\n".join(f"- [must] {r}" for r in job.must_have)
+    nice = "\n".join(f"- [nice] {r}" for r in job.nice_to_have)
+    return f"Requirements to match:\n{must}\n{nice}".strip()
+
+
+async def run_tool_loop(
+    deps: AgentDeps, tools: list[BaseTool], msgs: list[BaseMessage], max_calls: int
+) -> tuple[list[BaseMessage], int]:
+    """Let the model call tools until it stops or the budget runs out. Returns (msgs, calls).
+
+    Every requested call counts against the budget, including calls to unknown tools, and the
+    number of model turns is capped too, so a misbehaving model can never loop forever.
+    """
+    by_name = {t.name: t for t in tools}
+    model = deps.chat("writer").bind_tools(tools)
+    calls = 0
+    for _turn in range(max_calls + 1):
+        if calls >= max_calls:
+            break
+        ai = await model.ainvoke(msgs)
+        if not isinstance(ai, AIMessage) or not ai.tool_calls:
+            break
+        msgs.append(ai)
+        for call in ai.tool_calls:
+            if calls >= max_calls:
+                result = BUDGET_EXHAUSTED
+            elif call["name"] not in by_name:
+                result = f"unknown tool {call['name']}"
+                calls += 1
+            else:
+                result = str(await by_name[call["name"]].ainvoke(call["args"]))
+                calls += 1
+            msgs.append(ToolMessage(content=result, tool_call_id=call["id"] or call["name"]))
+    return msgs, calls
+
+
+def sanitize_matches(
+    report: MatchReport, job: JobAnalysis, resume: MasterResume
+) -> list[RequirementMatch]:
+    """Keep only evidence ids that exist; a 'matched'/'partial' with no real evidence -> missing.
+
+    Every must-have the model forgot to label is added as missing, so nothing slips through.
+    """
+    known = bullet_index(resume)
+    out: list[RequirementMatch] = []
+    for m in report.matches:
+        ids = [i for i in m.evidence_ids if i in known]
+        status = m.status if ids else "missing"
+        out.append(m.model_copy(update={"evidence_ids": ids, "status": status}))
+    labelled = {m.requirement.strip().lower() for m in out}
+    for req in job.must_have:
+        if req.strip().lower() not in labelled:
+            out.append(
+                RequirementMatch(
+                    requirement=req, priority="must", status="missing", evidence_ids=[]
+                )
+            )
+    return out
+
+
+async def match_requirements(state: AgentState, deps: AgentDeps) -> AgentState:
+    job = state["job"]
+    assert job is not None
+    resume = state["resume"]
+    system = load_prompt("match_requirements.v1")
+    msgs = messages(system, f"{job_block(state['job_text'])}\n\n{requirements_prompt(job)}")
+
+    msgs, calls = await run_tool_loop(
+        deps, make_resume_tools(resume), msgs, deps.settings.max_tool_calls
+    )
+    msgs.append(HumanMessage(content="Now give the final label for every requirement."))
+    report = await structured_call(deps, "writer", MatchReport, msgs)
+
+    matches = sanitize_matches(report, job, resume)
+    missing = sum(1 for m in matches if m.status == "missing")
+    event = (
+        f"match_requirements: {len(matches)} requirements, {missing} missing, {calls} tool calls"
+    )
+    return {"matches": matches, "events": [event]}
+
+
+# ==============================================================================================
+# clarify_gaps: human-in-the-loop. If a must-have has no evidence, pause with interrupt().
+# - No missing must-haves -> pass through without interrupting.
+# - Otherwise ask one batched payload of at most 5 questions (job's order = importance).
+# - On resume: `yes` + evidence -> a ConfirmedFact ("uc-N") that the writer may cite and the
+#   requirement becomes matched; `no` / `skip` -> the requirement is recorded as declined, so the
+#   agent is never pushed to claim it.
+#
+# LangGraph re-runs this node from the top when resumed, so everything before interrupt() must be
+# deterministic (it is: questions come from a template, not the LLM).
+# ==============================================================================================
+
+MAX_QUESTIONS = 5
+
+
+def build_questions(matches: list[RequirementMatch]) -> list[ClarifyQuestion]:
+    missing = [m for m in matches if m.priority == "must" and m.status == "missing"]
+    return [
+        ClarifyQuestion(
+            id=f"q{i}",
+            requirement=m.requirement,
+            question=(
+                f"The job requires: {m.requirement}. Your resume shows no evidence of it. "
+                "Do you have this experience? If yes, add one line of evidence "
+                "(where and how you used it)."
+            ),
+        )
+        for i, m in enumerate(missing[:MAX_QUESTIONS], 1)
+    ]
+
+
+def parse_answers(raw: Any, questions: list[ClarifyQuestion]) -> list[ClarifyAnswer]:
+    """Validate the resume payload. The API already checks this; this guards direct callers."""
+    answers = [ClarifyAnswer.model_validate(a) for a in (raw or [])]
+    by_id = {a.question_id: a for a in answers}
+    for q in questions:
+        a = by_id.get(q.id)
+        if a is None:
+            raise NodeError(f"no answer for question {q.id}")
+        if a.answer == "yes" and not (a.evidence or "").strip():
+            raise NodeError(f"answer 'yes' to {q.id} needs one line of evidence")
+    return [by_id[q.id] for q in questions]
+
+
+def apply_answers(
+    questions: list[ClarifyQuestion],
+    answers: list[ClarifyAnswer],
+    matches: list[RequirementMatch],
+    confirmed: list[ConfirmedFact],
+) -> tuple[list[RequirementMatch], list[ConfirmedFact], list[str]]:
+    """Turn answers into confirmed facts / declined requirements and update the matches."""
+    facts = list(confirmed)
+    declined: list[str] = []
+    fact_for: dict[str, str] = {}
+    for q, a in zip(questions, answers, strict=True):
+        if a.answer == "yes":
+            fact = ConfirmedFact(
+                id=f"uc-{len(facts) + 1}",
+                requirement=q.requirement,
+                text=(a.evidence or "").strip(),
+            )
+            facts.append(fact)
+            fact_for[q.requirement] = fact.id
+        else:
+            declined.append(q.requirement)
+    updated = [
+        m.model_copy(update={"status": "matched", "evidence_ids": [fact_for[m.requirement]]})
+        if m.requirement in fact_for
+        else m
+        for m in matches
+    ]
+    return updated, facts, declined
+
+
+async def clarify_gaps(state: AgentState, deps: AgentDeps) -> AgentState:
+    matches = state.get("matches", [])
+    questions = build_questions(matches)
+    if not questions:
+        return {"events": ["clarify_gaps: nothing to ask"]}
+
+    raw = interrupt({"questions": [q.model_dump() for q in questions]})
+    answers = parse_answers(raw, questions)
+    matches, facts, declined = apply_answers(
+        questions, answers, matches, state.get("confirmed", [])
+    )
+    yes = sum(1 for a in answers if a.answer == "yes")
+    return {
+        "matches": matches,
+        "confirmed": facts,
+        "declined": declined,
+        "events": [f"clarify_gaps: {yes} confirmed, {len(declined)} declined"],
+    }
+
+
+# ==============================================================================================
+# write_resume: draft a TailoredResume where every bullet cites its sources.
+# The writer sees each resume item with its id (and any user-confirmed facts). It returns a
+# ResumeDraft; role/project headers are then copied verbatim from the master resume by code.
+# On a revision (Phase 5) the critic's feedback is included.
+# ==============================================================================================
+
+
+def _line(bullet_id: str, text: str) -> str:
+    return f"  [{bullet_id}] {text}"
+
+
+def sources_block(resume: MasterResume, confirmed: list[ConfirmedFact]) -> str:
+    """The only facts the writer may use, each with the id it must cite."""
+    parts = ["SOURCES", "Summary:", _line("summary", resume.summary)]
+    for i, exp in enumerate(resume.experience):
+        parts.append(f"Experience index {i}: {exp.title} at {exp.company} ({exp.dates})")
+        parts += [_line(b.id, b.text) for b in exp.bullets]
+    for i, proj in enumerate(resume.projects):
+        parts.append(f"Project index {i}: {proj.name} [{', '.join(proj.tech)}]")
+        parts += [_line(b.id, b.text) for b in proj.bullets]
+    parts.append("Skills:")
+    parts += [f"  {category}: {', '.join(items)}" for category, items in resume.skills.items()]
+    if resume.achievements:
+        parts.append("Achievements:")
+        parts += [_line(b.id, b.text) for b in resume.achievements]
+    if confirmed:
+        parts.append("Facts the candidate confirmed for this job:")
+        parts += [_line(f.id, f"{f.requirement}: {f.text}") for f in confirmed]
+    return "\n".join(parts)
+
+
+def job_brief(
+    job: JobAnalysis, matches: list[RequirementMatch], company: CompanyContext | None = None
+) -> str:
+    claimable = [m.requirement for m in matches if m.status != "missing"]
+    lines = [
+        f"Target role: {job.title}" + (f" at {job.company}" if job.company else ""),
+        f"Seniority: {job.seniority}",
+        f"ATS keywords: {', '.join(job.keywords)}",
+        f"Requirements the candidate has evidence for: {'; '.join(claimable) or 'none'}",
+    ]
+    if company is not None:
+        lines.append(
+            "Company context (for framing only, never evidence of the candidate's skills): "
+            f"{company.summary} Known tech: {', '.join(company.tech_hints) or 'unknown'}"
+        )
+    return "\n".join(lines)
+
+
+def feedback_block(critiques: list[Critique]) -> str:
+    if not critiques:
+        return ""
+    last = critiques[-1]
+    items = list(last.feedback)
+    items += [
+        f"Rejected bullet (fix or drop): {r.text} -- {r.reason}" for r in last.rejected_claims
+    ]
+    return "Feedback on your previous draft:\n" + "\n".join(f"- {i}" for i in items)
+
+
+async def write_resume(state: AgentState, deps: AgentDeps) -> AgentState:
+    job = state["job"]
+    assert job is not None
+    resume = state["resume"]
+    human = "\n\n".join(
+        part
+        for part in (
+            job_brief(job, state.get("matches", []), state.get("company")),
+            sources_block(resume, state.get("confirmed", [])),
+            feedback_block(state.get("critiques", [])),
+            job_block(state["job_text"]),
+        )
+        if part
+    )
+    draft = await structured_call(
+        deps, "writer", ResumeDraft, messages(load_prompt("write_resume.v1"), human)
+    )
+    tailored = draft.to_tailored(resume)
+    revision = state.get("revision", 0) + 1
+    return {
+        "draft": tailored,
+        "best_draft": tailored,
+        "revision": revision,
+        "events": [f"write_resume: draft v{revision}"],
+    }
+
+
+# ==============================================================================================
+# render_pdf: fill the LaTeX template, compile with Tectonic, fit to one page, store outputs.
+# Stores resume.pdf, resume.tex and report.json through the ArtifactRepository under `<run_id>/`.
+# ==============================================================================================
+
+
+def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> dict[str, Any]:
+    job = state.get("job")
+    critiques = state.get("critiques", [])
+    last = critiques[-1] if critiques else None
+    return {
+        "run_id": state["run_id"],
+        "job_title": job.title if job else None,
+        "company": job.company if job else None,
+        "revisions": state.get("revision", 0),
+        "ats_coverage": last.ats_coverage if last else None,
+        "missing_keywords": last.missing_keywords if last else [],
+        "rejected_claims": [r.model_dump() for r in last.rejected_claims] if last else [],
+        "requirements": [m.model_dump() for m in state.get("matches", [])],
+        "dropped_for_length": dropped,
+        "warnings": warnings,
+    }
+
+
+async def render_pdf(state: AgentState, deps: AgentDeps) -> AgentState:
+    draft = state.get("best_draft") or state.get("draft")
+    if draft is None:
+        raise NodeError("no draft to render")
+    job = state.get("job")
+    doc = document_from_tailored(draft, state["resume"])
+    try:
+        # Tectonic is a blocking subprocess: run it off the event loop.
+        result = await asyncio.to_thread(render_to_fit, doc, job.keywords if job else [])
+    except LatexCompileError as exc:
+        raise NodeError(f"LaTeX compile failed: {exc}") from exc
+
+    report = build_report(state, result.dropped, result.warnings)
+    run_id = state["run_id"]
+    artifacts = {
+        "pdf": deps.artifacts.put(f"{run_id}/resume.pdf", result.pdf),
+        "tex": deps.artifacts.put(f"{run_id}/resume.tex", result.tex.encode()),
+        "report": deps.artifacts.put(
+            f"{run_id}/report.json", json.dumps(report, indent=2).encode()
+        ),
+    }
+    return {"artifacts": artifacts, "events": [f"render_pdf: {result.pages} page(s)"]}

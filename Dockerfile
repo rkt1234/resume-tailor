@@ -41,8 +41,8 @@ USER app
 # Warm Tectonic's package cache with the real template, so runtime compiles need no network
 # and stay well inside the 30 s compile timeout.
 RUN mkdir -p /tmp/warm && python -c "import json; \
-from app.agent.schemas import MasterResume; \
-from app.render.latex import document_from_master, render_tex; \
+from app.models import MasterResume; \
+from app.latex import document_from_master, render_tex; \
 r = MasterResume.model_validate(json.load(open('data/sample_resume.json'))); \
 open('/tmp/warm/resume.tex', 'w').write(render_tex(document_from_master(r)))" \
     && tectonic -X compile --untrusted /tmp/warm/resume.tex --outdir /tmp/warm \

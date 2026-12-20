@@ -1,39 +1,29 @@
-"""Runs the graph in background asyncio tasks and mirrors progress into the `runs` table.
+"""Runs the graph in background asyncio tasks and mirrors progress into the RunRepository.
 
-A separate worker queue is out of scope for v1: the Postgres checkpointer already makes runs
-resumable. (Phase 4 adds resume-after-interrupt, Phase 6 Redis progress events, Phase 7 retry.)
+start() begins a run; resume() continues one paused at clarify_gaps' interrupt() with the user's
+answers. Graph state lives in the LangGraph checkpointer (in memory), keyed by thread_id = run_id.
 """
 
 import asyncio
-import uuid
 from collections.abc import Coroutine
 from typing import Any, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
-from sqlalchemy import update
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from langgraph.types import Command
 
-from app.agent.graph import NodeFailure
-from app.agent.schemas import AgentState
-from app.db.models import ArtifactKind, RunArtifactRow, RunRow, RunStatus
+from app.graph import NodeFailure
 from app.log import get_logger
-from app.storage import Storage
+from app.models import AgentState, RunStatus
+from app.repositories.run_repository import RunRepository
 
 log = get_logger("runner")
 
 
 class Runner:
-    def __init__(
-        self,
-        graph: CompiledStateGraph,
-        sessions: async_sessionmaker[AsyncSession],
-        storage: Storage,
-    ) -> None:
+    def __init__(self, graph: CompiledStateGraph, runs: RunRepository) -> None:
         self.graph = graph
-        self.sessions = sessions
-        self.storage = storage
+        self.runs = runs
         self._tasks: set[asyncio.Task[None]] = set()  # keep references so tasks aren't GC'd
 
     # --- public -----------------------------------------------------------------------------
@@ -41,13 +31,25 @@ class Runner:
     def start(self, run_id: str, inputs: AgentState) -> asyncio.Task[None]:
         return self._spawn(self._drive(run_id, inputs))
 
+    def resume(self, run_id: str, answers: list[dict[str, Any]]) -> asyncio.Task[None]:
+        """Continue a run paused at clarify_gaps' interrupt() with the user's answers."""
+        return self._spawn(self._drive(run_id, Command(resume=answers)))
+
+    async def pending_questions(self, run_id: str) -> list[dict[str, Any]]:
+        """The questions of the interrupt the run is paused at (read from the checkpoint)."""
+        snapshot = await self.graph.aget_state(self.config(run_id))
+        for task in snapshot.tasks:
+            for intr in task.interrupts:
+                questions: list[dict[str, Any]] = intr.value.get("questions", [])
+                return questions
+        return []
+
     async def wait_idle(self) -> None:
-        """Wait for all background runs (used by tests and on shutdown)."""
+        """Wait for all background runs (used by tests)."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     async def shutdown(self) -> None:
-        """Cancel in-flight runs. Their last checkpoint is kept, so they can be retried."""
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*list(self._tasks), return_exceptions=True)
@@ -64,57 +66,38 @@ class Runner:
     def config(run_id: str) -> RunnableConfig:
         return {"configurable": {"thread_id": run_id}}
 
-    async def _set(self, run_id: str, **values: Any) -> None:
-        async with self.sessions() as session:
-            await session.execute(
-                update(RunRow).where(RunRow.id == uuid.UUID(run_id)).values(**values)
-            )
-            await session.commit()
-
-    async def _drive(self, run_id: str, inputs: AgentState | None) -> None:
-        cfg = self.config(run_id)
-        await self._set(run_id, status=RunStatus.running, error=None)
+    async def _drive(self, run_id: str, inputs: AgentState | Command[Any]) -> None:
+        await self.runs.update(run_id, status=RunStatus.running, error=None)
         try:
-            async for update_ in self.graph.astream(inputs, cfg, stream_mode="updates"):
-                for node in update_:
+            stream = self.graph.astream(inputs, self.config(run_id), stream_mode="updates")
+            async for update in stream:
+                for node in update:
                     if not node.startswith("__"):
-                        await self._set(run_id, current_node=node)
+                        await self.runs.update(run_id, current_node=node)
             await self._finish(run_id)
         except NodeFailure as exc:
-            await self._set(run_id, status=RunStatus.failed, current_node=exc.node, error=str(exc))
+            await self.runs.update(
+                run_id, status=RunStatus.failed, current_node=exc.node, error=str(exc)
+            )
         except Exception as exc:  # anything else is a bug; record it rather than lose the run
             log.exception("run_crashed", run_id=run_id)
-            await self._set(run_id, status=RunStatus.failed, error=f"internal error: {exc}")
+            await self.runs.update(run_id, status=RunStatus.failed, error=f"internal error: {exc}")
 
     async def _finish(self, run_id: str) -> None:
         snapshot = await self.graph.aget_state(self.config(run_id))
-        if snapshot.next:  # paused at an interrupt (Phase 4)
-            await self._set(run_id, status=RunStatus.awaiting_input)
+        if snapshot.next:  # paused at clarify_gaps' interrupt()
+            await self.runs.update(
+                run_id, status=RunStatus.awaiting_input, current_node="clarify_gaps"
+            )
+            log.info("run_awaiting_input", run_id=run_id)
             return
         values = cast(AgentState, snapshot.values)
         job = values.get("job")
-        await self._save_artifacts(run_id, values.get("artifacts", {}))
-        await self._set(
+        await self.runs.update(
             run_id,
             status=RunStatus.completed,
             job_title=job.title if job else None,
             company=job.company if job else None,
+            artifacts=values.get("artifacts", {}),
         )
         log.info("run_completed", run_id=run_id)
-
-    async def _save_artifacts(self, run_id: str, artifacts: dict[str, str]) -> None:
-        async with self.sessions() as session:
-            for kind, key in artifacts.items():
-                data = self.storage.get(key)
-                stmt = insert(RunArtifactRow).values(
-                    run_id=uuid.UUID(run_id),
-                    kind=ArtifactKind(kind),
-                    storage_key=key,
-                    bytes=len(data or b""),
-                )
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=["run_id", "kind"],
-                    set_={"storage_key": stmt.excluded.storage_key, "bytes": stmt.excluded.bytes},
-                )
-                await session.execute(stmt)
-            await session.commit()
