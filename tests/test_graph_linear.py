@@ -31,6 +31,7 @@ async def test_sample_job_produces_a_tailored_pdf(
         "match_requirements",
         "clarify_gaps",
         "write_resume",
+        "critique",
         "render_pdf",
     ]
     # outputs stored

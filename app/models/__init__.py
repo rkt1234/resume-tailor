@@ -33,6 +33,8 @@ from app.models.state import CHECKPOINT_TYPES, AgentState
 from app.models.tailored import (
     Critique,
     DraftSection,
+    JudgeReport,
+    JudgeVerdict,
     RejectedClaim,
     ResumeDraft,
     SkillGroup,
@@ -58,6 +60,8 @@ __all__ = [
     "Education",
     "Experience",
     "JobAnalysis",
+    "JudgeReport",
+    "JudgeVerdict",
     "MasterResume",
     "MatchReport",
     "ParsedExperience",

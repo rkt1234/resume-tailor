@@ -92,7 +92,7 @@ async def test_vague_posting_takes_the_research_branch(make_deps) -> None:  # ty
     assert final["company"].summary.startswith("Zentrovale builds")
     assert final["company"].sources == [URL]  # invented URL dropped
     # the writer saw the company context, labelled as framing only
-    writer_prompt = str(model.seen_messages[-1][-1].content)
+    writer_prompt = model.last_prompt("ResumeDraft")
     assert "Company context (for framing only" in writer_prompt
 
 

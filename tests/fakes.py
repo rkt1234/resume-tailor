@@ -28,6 +28,13 @@ class FakeChatModel(BaseChatModel):
     seen_messages: list[list[BaseMessage]] = Field(default_factory=list)
     gate: asyncio.Event | None = None  # if set, structured calls wait for it (to pause a run)
 
+    def last_prompt(self, schema: str) -> str:
+        """The last human message sent to `.with_structured_output(<schema>)`."""
+        for name, msgs in zip(reversed(self.calls), reversed(self.seen_messages), strict=True):
+            if name == schema:
+                return str(msgs[-1].content)
+        raise AssertionError(f"no {schema} call recorded")
+
     @property
     def _llm_type(self) -> str:
         return "fake"

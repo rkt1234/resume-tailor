@@ -14,6 +14,8 @@ from app.models.job import (
 from app.models.resume import Bullet, Education, Experience, MasterResume, Project
 from app.models.tailored import (
     Critique,
+    JudgeReport,
+    JudgeVerdict,
     RejectedClaim,
     TailoredBullet,
     TailoredExperience,
@@ -37,6 +39,7 @@ class AgentState(TypedDict, total=False):
     critiques: Annotated[list[Critique], operator.add]
     revision: int
     best_draft: TailoredResume | None
+    best_critique: Critique | None  # the critique of best_draft (used at the revision cap)
     artifacts: dict[str, str]  # pdf, tex, report -> storage keys
     events: Annotated[list[str], operator.add]
 
@@ -60,4 +63,6 @@ CHECKPOINT_TYPES: list[type] = [
     TailoredResume,
     RejectedClaim,
     Critique,
+    JudgeVerdict,
+    JudgeReport,
 ]

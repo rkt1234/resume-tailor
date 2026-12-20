@@ -1,8 +1,9 @@
 """The LangGraph StateGraph.
 
 load_inputs -> analyze_job -(should_research)-> [research_company] -> match_requirements
-            -> clarify_gaps (interrupt if a must-have is missing) -> write_resume -> render_pdf
-Phase 5 adds the critique loop.
+            -> clarify_gaps (interrupt if a must-have is missing)
+            -> write_resume <-> critique (route_after_critique, at most MAX_REVISIONS drafts)
+            -> render_pdf
 thread_id = run_id, so the checkpointer can pause/resume and retry a run.
 """
 
@@ -21,10 +22,12 @@ from app.models import CHECKPOINT_TYPES, AgentState
 from app.nodes import (
     analyze_job,
     clarify_gaps,
+    critique,
     load_inputs,
     match_requirements,
     render_pdf,
     research_company,
+    route_after_critique,
     should_research,
     write_resume,
 )
@@ -68,6 +71,7 @@ NODES: list[tuple[str, NodeFn]] = [
     ("match_requirements", match_requirements),
     ("clarify_gaps", clarify_gaps),
     ("write_resume", write_resume),
+    ("critique", critique),
     ("render_pdf", render_pdf),
 ]
 
@@ -87,7 +91,13 @@ def build_graph(deps: AgentDeps) -> StateGraph:
     graph.add_edge("research_company", "match_requirements")
     graph.add_edge("match_requirements", "clarify_gaps")
     graph.add_edge("clarify_gaps", "write_resume")
-    graph.add_edge("write_resume", "render_pdf")
+    graph.add_edge("write_resume", "critique")
+    max_revisions = deps.settings.max_revisions
+    graph.add_conditional_edges(
+        "critique",
+        lambda state: route_after_critique(state, max_revisions),
+        {"revise": "write_resume", "render": "render_pdf"},
+    )
     graph.add_edge("render_pdf", END)
     return graph
 

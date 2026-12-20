@@ -1,5 +1,7 @@
 """The tailored resume the writer produces, and the critic's verdict on it."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.models.resume import MasterResume
@@ -88,3 +90,15 @@ class Critique(BaseModel):
     rejected_claims: list[RejectedClaim]
     est_lines: int
     feedback: list[str]
+
+
+class JudgeVerdict(BaseModel):
+    index: int = Field(description="the [n] number of the bullet being judged")
+    verdict: Literal["supported", "unsupported"]
+    reason: str = Field(description="one line")
+
+
+class JudgeReport(BaseModel):
+    """The critic LLM's labels for the bullets that passed the deterministic checks."""
+
+    verdicts: list[JudgeVerdict]

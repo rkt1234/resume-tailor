@@ -58,7 +58,7 @@ async def test_yes_with_evidence_becomes_a_citable_confirmed_fact(paused) -> Non
     go = next(m for m in final["matches"] if m.requirement == "Go")
     assert (go.status, go.evidence_ids) == ("matched", ["uc-1"])
     # the writer was shown the fact with its id, so it can cite it
-    writer_prompt = str(model.seen_messages[-1][-1].content)
+    writer_prompt = model.last_prompt("ResumeDraft")
     assert "[uc-1] Go: Built 2 internal services in Go" in writer_prompt
     assert "render_pdf: 1 page(s)" in final["events"]
 
@@ -70,7 +70,7 @@ async def test_no_or_skip_marks_requirement_declined(paused, answer: str) -> Non
     final = await graph.ainvoke(Command(resume=[{"question_id": "q1", "answer": answer}]), CFG)
     assert final["declined"] == ["Go"]
     assert final.get("confirmed", []) == []
-    assert "uc-1" not in str(model.seen_messages[-1][-1].content)
+    assert "uc-1" not in model.last_prompt("ResumeDraft")
 
 
 async def test_yes_without_evidence_is_rejected(paused) -> None:  # type: ignore[no-untyped-def]

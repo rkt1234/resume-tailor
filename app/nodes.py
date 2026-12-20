@@ -25,6 +25,16 @@ from langgraph.types import interrupt
 from pydantic import BaseModel
 
 from app.deps import AgentDeps, Role
+from app.guardrails import (
+    LINE_BUDGET,
+    GroundingContext,
+    all_bullets,
+    ats_coverage,
+    check_grounding,
+    claimable_keywords,
+    estimate_lines,
+    remove_rejected,
+)
 from app.latex import LatexCompileError, document_from_tailored, render_to_fit
 from app.log import get_logger
 from app.models import (
@@ -35,10 +45,14 @@ from app.models import (
     ConfirmedFact,
     Critique,
     JobAnalysis,
+    JudgeReport,
     MasterResume,
     MatchReport,
+    RejectedClaim,
     RequirementMatch,
     ResumeDraft,
+    TailoredBullet,
+    TailoredResume,
     bullet_index,
 )
 from app.tools import make_resume_tools, make_tavily_tool
@@ -410,7 +424,7 @@ async def clarify_gaps(state: AgentState, deps: AgentDeps) -> AgentState:
 # write_resume: draft a TailoredResume where every bullet cites its sources.
 # The writer sees each resume item with its id (and any user-confirmed facts). It returns a
 # ResumeDraft; role/project headers are then copied verbatim from the master resume by code.
-# On a revision (Phase 5) the critic's feedback is included.
+# On a revision the critic's feedback is included.
 # ==============================================================================================
 
 
@@ -488,10 +502,136 @@ async def write_resume(state: AgentState, deps: AgentDeps) -> AgentState:
     revision = state.get("revision", 0) + 1
     return {
         "draft": tailored,
-        "best_draft": tailored,
         "revision": revision,
         "events": [f"write_resume: draft v{revision}"],
     }
+
+
+# ==============================================================================================
+# critique: deterministic guardrails first (free), then an LLM judge on what survived.
+#   - grounding: every bullet's source ids exist; its numbers and tech terms are in its sources
+#   - ATS coverage of the job keywords the candidate can actually claim
+#   - length estimate vs the one-page budget
+# route_after_critique sends the draft back to write_resume until it passes or hits the cap.
+# ==============================================================================================
+
+
+def judge_prompt(bullets: list[TailoredBullet], ctx: GroundingContext) -> str:
+    items = []
+    for n, b in enumerate(bullets):
+        sources = "\n".join(f"    [{i}] {ctx.sources[i]}" for i in b.source_ids)
+        items.append(f"[{n}] BULLET: {b.text}\n  SOURCES:\n{sources}")
+    return "\n\n".join(items)
+
+
+async def judge_claims(
+    bullets: list[TailoredBullet], ctx: GroundingContext, deps: AgentDeps
+) -> list[RejectedClaim]:
+    """The critic LLM flags exaggerations the deterministic checks cannot see."""
+    if not bullets:
+        return []
+    report = await structured_call(
+        deps,
+        "critic",
+        JudgeReport,
+        messages(load_prompt("judge_claims.v1"), judge_prompt(bullets, ctx)),
+    )
+    return [
+        RejectedClaim(text=bullets[v.index].text, reason=f"judge: {v.reason}")
+        for v in report.verdicts
+        if v.verdict == "unsupported" and 0 <= v.index < len(bullets)
+    ]
+
+
+def critique_feedback(
+    missing: list[str], rejected: list[RejectedClaim], est_lines: int, coverage_ok: bool
+) -> list[str]:
+    feedback = []
+    if not coverage_ok:
+        feedback.append(
+            "Work these job keywords in where a source supports them: " + ", ".join(missing)
+        )
+    if est_lines > LINE_BUDGET:
+        feedback.append(
+            f"Too long by about {est_lines - LINE_BUDGET} lines: cut the least relevant bullets."
+        )
+    if rejected:
+        feedback.append("Remove or rewrite the rejected bullets using only their sources.")
+    return feedback
+
+
+def is_better(new: Critique, old: Critique | None) -> bool:
+    """Fewer rejected claims first, then higher ATS coverage, then shorter."""
+    if old is None:
+        return True
+    key_new = (len(new.rejected_claims), -new.ats_coverage, new.est_lines)
+    key_old = (len(old.rejected_claims), -old.ats_coverage, old.est_lines)
+    return key_new < key_old
+
+
+async def critique(state: AgentState, deps: AgentDeps) -> AgentState:
+    draft = state["draft"]
+    job = state["job"]
+    assert draft is not None and job is not None
+    resume = state["resume"]
+    ctx = GroundingContext.build(resume, state.get("confirmed", []), job.keywords)
+
+    rejected = check_grounding(draft, ctx)
+    bad = {r.text for r in rejected}
+    survivors = [b for b in all_bullets(draft) if b.text not in bad]
+    rejected += await judge_claims(survivors, ctx, deps)
+
+    claimable = claimable_keywords(job.keywords, ctx, state.get("declined", []))
+    coverage, missing = ats_coverage(draft, claimable)
+    est_lines = estimate_lines(draft, resume)
+    coverage_ok = coverage >= deps.settings.ats_threshold
+    result = Critique(
+        passed=coverage_ok and not rejected and est_lines <= LINE_BUDGET,
+        ats_coverage=coverage,
+        missing_keywords=missing,
+        rejected_claims=rejected,
+        est_lines=est_lines,
+        feedback=critique_feedback(missing, rejected, est_lines, coverage_ok),
+    )
+    update: AgentState = {
+        "critiques": [result],
+        "events": [
+            f"critique: v{state.get('revision', 0)} passed={result.passed} "
+            f"ats={coverage:.2f} rejected={len(rejected)} lines={est_lines}"
+        ],
+    }
+    if is_better(result, state.get("best_critique")):
+        update["best_draft"] = draft
+        update["best_critique"] = result
+    return update
+
+
+def route_after_critique(state: AgentState, max_revisions: int) -> str:
+    last = state["critiques"][-1]
+    if last.passed or state.get("revision", 0) >= max_revisions:
+        return "render"
+    return "revise"
+
+
+def final_draft(state: AgentState, ats_threshold: float) -> tuple[TailoredResume, list[str]]:
+    """The best draft; if it never passed, its rejected bullets are removed and reported."""
+    draft = state.get("best_draft") or state.get("draft")
+    if draft is None:
+        raise NodeError("no draft to render")
+    best = state.get("best_critique")
+    if best is None or best.passed:
+        return draft, []
+    warnings = [
+        f"revision cap reached after {state.get('revision', 0)} drafts; rendered the best one"
+    ]
+    if best.rejected_claims:
+        draft = remove_rejected(draft, best.rejected_claims, state["resume"])
+        warnings += [
+            f"removed unsupported claim: {r.text} ({r.reason})" for r in best.rejected_claims
+        ]
+    if best.ats_coverage < ats_threshold:
+        warnings.append(f"ATS keyword coverage is {best.ats_coverage:.0%}")
+    return draft, warnings
 
 
 # ==============================================================================================
@@ -502,8 +642,7 @@ async def write_resume(state: AgentState, deps: AgentDeps) -> AgentState:
 
 def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> dict[str, Any]:
     job = state.get("job")
-    critiques = state.get("critiques", [])
-    last = critiques[-1] if critiques else None
+    last = state.get("best_critique")
     return {
         "run_id": state["run_id"],
         "job_title": job.title if job else None,
@@ -511,7 +650,8 @@ def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> 
         "revisions": state.get("revision", 0),
         "ats_coverage": last.ats_coverage if last else None,
         "missing_keywords": last.missing_keywords if last else [],
-        "rejected_claims": [r.model_dump() for r in last.rejected_claims] if last else [],
+        "removed_claims": [r.model_dump() for r in last.rejected_claims] if last else [],
+        "est_lines": last.est_lines if last else None,
         "requirements": [m.model_dump() for m in state.get("matches", [])],
         "dropped_for_length": dropped,
         "warnings": warnings,
@@ -519,9 +659,7 @@ def build_report(state: AgentState, dropped: list[str], warnings: list[str]) -> 
 
 
 async def render_pdf(state: AgentState, deps: AgentDeps) -> AgentState:
-    draft = state.get("best_draft") or state.get("draft")
-    if draft is None:
-        raise NodeError("no draft to render")
+    draft, cap_warnings = final_draft(state, deps.settings.ats_threshold)
     job = state.get("job")
     doc = document_from_tailored(draft, state["resume"])
     try:
@@ -530,7 +668,7 @@ async def render_pdf(state: AgentState, deps: AgentDeps) -> AgentState:
     except LatexCompileError as exc:
         raise NodeError(f"LaTeX compile failed: {exc}") from exc
 
-    report = build_report(state, result.dropped, result.warnings)
+    report = build_report(state, result.dropped, cap_warnings + result.warnings)
     run_id = state["run_id"]
     artifacts = {
         "pdf": deps.artifacts.put(f"{run_id}/resume.pdf", result.pdf),

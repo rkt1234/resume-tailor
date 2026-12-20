@@ -7,6 +7,9 @@ Hard rules (a checker rejects any bullet that breaks them):
    Reuse the candidate's real metrics exactly (e.g. "30%", "7K", "200K+"). Do not inflate scope
    ("contributed" must not become "led").
 3. Do not add a skill or keyword the sources do not show, even if the job asks for it.
+4. If a bullet names a skill or tool, at least one of its source_ids must mention it. The
+   `skills-...` ids list the candidate's skills and can be cited for that.
+5. Do not claim domain expertise, track records or outcomes the sources do not state.
 
 How to tailor:
 - Summary: 2-3 sentences aimed at this role, built from the summary and real bullets.

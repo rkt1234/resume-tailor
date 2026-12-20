@@ -16,6 +16,7 @@ from app.graph import compile_graph, make_serializer
 from app.models import (
     DraftSection,
     JobAnalysis,
+    JudgeReport,
     MasterResume,
     MatchReport,
     RequirementMatch,
@@ -113,6 +114,7 @@ def scripted_model(go: str = "partial") -> FakeChatModel:
             "JobAnalysis": [job_analysis()],
             "MatchReport": [match_report(go)],
             "ResumeDraft": [resume_draft()],
+            "JudgeReport": [JudgeReport(verdicts=[])],  # no bullet flagged
         },
         tool_turns=[
             tool_call("search_resume", {"query": "PostgreSQL"}, "c1"),

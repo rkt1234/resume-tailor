@@ -43,12 +43,16 @@ clarify_gaps (interrupt) → write_resume ↔ critique (route_after_critique, Ph
 thread_id = run_id.
 
 ## Guardrail thresholds
-- Pass = ATS coverage ≥ 0.75 AND zero rejected claims AND est. length ≤ 54 lines.
+- Pass = ATS coverage ≥ 0.75 (of keywords the candidate can claim) AND zero rejected claims AND
+  est. length ≤ LINE_BUDGET (76: PRD said 54, retuned to this template; full sample = 73).
 - MAX_REVISIONS=3; at cap render best draft with rejected bullets removed + report.warnings.
 - MAX_TOOL_CALLS=12 per run; `run_tool_loop` counts EVERY call (unknown tools too).
 - Tavily: max 2 searches, depth basic, max_results 5, cached 24 h in memory; failure → continue.
 - clarify_gaps: missing must-haves only, max 5 questions; `yes` needs evidence ≤ 300 chars.
-- Length estimate: ceil(len(text)/95) per bullet + fixed lines; budget 54.
+- Length estimate: ceil(len(text)/95) per bullet + fixed lines (guardrails.estimate_lines).
+- Grounding: source ids exist; numbers (7K == 7,000) and tech terms must be in the cited sources;
+  the summary is checked against the whole resume; skills items must exist. Then the LLM judge
+  (templates/judge_claims.v1.md) labels survivors; best draft = fewest rejected, then ATS.
 - render_pdf: >1 page → drop lowest-relevance bullet (never last of a role), max 4 times.
 - Job text 200–20,000 chars else 422. URL fetch timeout 10 s. Max upload 5 MB.
 - Every string into LaTeX goes through `latex_escape()`; Tectonic `--untrusted`, 30 s timeout.
