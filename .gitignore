@@ -1,0 +1,11 @@
+.env
+artifacts/
+__pycache__/
+.venv/
+evals/results/*.json
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/

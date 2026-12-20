@@ -1,0 +1,49 @@
+from fastapi import Depends, FastAPI
+from httpx import AsyncClient
+
+from app.api.deps import require_api_key
+from app.api.errors import ApiError
+from tests.conftest import AUTH
+
+
+def _add_protected_route(app: FastAPI) -> None:
+    @app.get("/protected", dependencies=[Depends(require_api_key)])
+    async def protected() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise ApiError(409, "conflict", "already applied")
+
+
+async def test_missing_key_is_401_with_error_shape(app: FastAPI, client: AsyncClient) -> None:
+    _add_protected_route(app)
+    resp = await client.get("/protected")
+    assert resp.status_code == 401
+    assert resp.json() == {"error": {"code": "unauthorized", "message": "missing X-API-Key header"}}
+
+
+async def test_wrong_key_is_401(app: FastAPI, client: AsyncClient) -> None:
+    _add_protected_route(app)
+    resp = await client.get("/protected", headers={"X-API-Key": "nope"})
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "unauthorized"
+
+
+async def test_valid_key_passes(app: FastAPI, client: AsyncClient) -> None:
+    _add_protected_route(app)
+    resp = await client.get("/protected", headers=AUTH)
+    assert resp.status_code == 200
+
+
+async def test_api_error_uses_error_shape(app: FastAPI, client: AsyncClient) -> None:
+    _add_protected_route(app)
+    resp = await client.get("/boom")
+    assert resp.status_code == 409
+    assert resp.json() == {"error": {"code": "conflict", "message": "already applied"}}
+
+
+async def test_unknown_route_uses_error_shape(client: AsyncClient) -> None:
+    resp = await client.get("/does-not-exist")
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "not_found"
