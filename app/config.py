@@ -12,8 +12,9 @@ class Settings(BaseSettings):
 
     google_api_key: SecretStr = SecretStr("")
     tavily_api_key: SecretStr = SecretStr("")
+    # Empty = no API key needed (local use; docker-compose only listens on 127.0.0.1).
     # NoDecode: read "a,b" as a plain string so the validator below can split it.
-    api_keys: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["dev-key-1"])
+    api_keys: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     writer_model: str = "gemini-2.5-flash"
     # PRD default was gemini-2.5-pro; it is closed to new API users (checked 2026-12-20).

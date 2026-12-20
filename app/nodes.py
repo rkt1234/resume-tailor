@@ -132,7 +132,10 @@ MAX_REDIRECTS = 3
 async def fetch_job_text(url: str, deps: AgentDeps) -> str:
     """GET the page (10 s timeout) and pull the main text out with trafilatura. Redirects are
     followed by hand so every hop passes the SSRF check."""
-    fail = "could not fetch the job posting from that URL; paste the job text instead"
+    fail = (
+        "could not read a job posting from that link (the site may need a login or JavaScript); "
+        "try the job page on the company's own careers site"
+    )
     try:
         async with deps.http() as client:
             for _ in range(MAX_REDIRECTS + 1):

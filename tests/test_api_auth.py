@@ -47,3 +47,24 @@ async def test_unknown_route_uses_error_shape(client: AsyncClient) -> None:
     resp = await client.get("/does-not-exist")
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "not_found"
+
+
+async def test_no_key_needed_when_api_keys_is_empty(monkeypatch, live_app) -> None:
+    """The default (local use): API_KEYS empty means the demo page needs no key."""
+    from httpx import ASGITransport, AsyncClient
+
+    from app.config import get_settings
+
+    monkeypatch.setenv("API_KEYS", "")
+    get_settings.cache_clear()
+    async with AsyncClient(transport=ASGITransport(app=live_app), base_url="http://t") as c:
+        resp = await c.get("/runs/nope")
+    assert resp.status_code == 404  # past auth: the run just doesn't exist
+    get_settings.cache_clear()
+
+
+def test_api_keys_default_to_empty(monkeypatch) -> None:
+    from app.config import Settings
+
+    monkeypatch.delenv("API_KEYS")
+    assert Settings(_env_file=None).api_keys == []  # type: ignore[call-arg]

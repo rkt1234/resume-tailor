@@ -51,17 +51,22 @@ cp .env.example .env        # add GOOGLE_API_KEY (and TAVILY_API_KEY for researc
 docker compose up --build   # http://localhost:8000
 ```
 
-Open <http://localhost:8000> for the demo page. Enter the API key from `API_KEYS` (default
-`dev-key-1`), upload a resume (PDF, or JSON like `data/sample_resume.json`) and paste a job.
-The page shows live progress, asks its questions, and offers the PDF and `.tex` to download.
+Open <http://localhost:8000> for the demo page. It asks for only two things: your resume
+(PDF, or JSON like `data/sample_resume.json`) and the job link. Every key (Gemini, Tavily) is
+read from `.env`. The page shows live progress, asks its questions, and offers the PDF and
+`.tex` to download.
+
+Links to pages that need a login or JavaScript can't be read. Use the job's page on the
+company's own careers site.
 
 Without Docker: `uv sync`, install [Tectonic](https://tectonic-typesetting.github.io/), then
 `make dev`.
 
 ## API
 
-All endpoints except `/` and `/health` need an `X-API-Key` header. Errors look like
-`{"error": {"code", "message"}}`.
+With `API_KEYS` empty (the default) no key is needed, and docker compose listens on
+127.0.0.1 only. Set `API_KEYS=key1,key2` in `.env` to require an `X-API-Key` header on every
+endpoint except `/` and `/health`. Errors look like `{"error": {"code", "message"}}`.
 
 | Method | Path | What it does |
 |---|---|---|

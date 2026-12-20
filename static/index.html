@@ -46,23 +46,18 @@
 <body>
 <main>
   <h1>Resume Tailor Agent</h1>
-  <p class="sub">Give it your resume and a job. It writes a one-page resume for that job, using
+  <p class="sub">Give it your resume and a job link. It writes a one-page resume for that job, using
     only what your resume says or what you confirm.</p>
 
   <section>
     <h2>1. Start</h2>
     <form id="start">
-      <label for="apiKey">API key</label>
-      <input id="apiKey" type="password" autocomplete="off" required>
-
       <label for="resumeFile">Resume <span class="hint">PDF or MasterResume JSON</span></label>
       <input id="resumeFile" type="file" accept=".pdf,.json,application/pdf,application/json">
       <div class="hint" id="savedResume" hidden></div>
 
-      <label for="jobUrl">Job link <span class="hint">or paste the posting below</span></label>
-      <input id="jobUrl" type="url" placeholder="https://...">
-      <label for="jobText">Job posting text</label>
-      <textarea id="jobText" placeholder="Paste the job description here"></textarea>
+      <label for="jobUrl">Job link</label>
+      <input id="jobUrl" type="url" placeholder="https://..." required>
 
       <button id="startBtn" type="submit">Tailor my resume</button>
       <div class="error" id="startError"></div>
@@ -112,7 +107,6 @@ const NODE_LABELS = {
 let runId = null;
 let pdfUrl = null;
 
-$("apiKey").value = localStorage.getItem("apiKey") || "dev-key-1";
 showSavedResume();
 
 function showSavedResume() {
@@ -122,8 +116,7 @@ function showSavedResume() {
 }
 
 async function api(path, options = {}) {
-  const headers = { "X-API-Key": $("apiKey").value, ...(options.headers || {}) };
-  const resp = await fetch(path, { ...options, headers });
+  const resp = await fetch(path, options);
   if (!resp.ok) {
     let message = `HTTP ${resp.status}`;
     try { message = (await resp.json()).error.message; } catch (_) { /* not JSON */ }
@@ -157,17 +150,11 @@ $("start").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("startError").textContent = "";
   const jobUrl = $("jobUrl").value.trim();
-  const jobText = $("jobText").value.trim();
-  if (!jobUrl === !jobText) {
-    $("startError").textContent = "Give either a job link or the posting text (not both).";
-    return;
-  }
-  localStorage.setItem("apiKey", $("apiKey").value);
   $("startBtn").disabled = true;
   try {
     $("startBtn").textContent = "Uploading resume...";
     const resumeId = await uploadResume();
-    const body = { resume_id: resumeId, ...(jobUrl ? { job_url: jobUrl } : { job_text: jobText }) };
+    const body = { resume_id: resumeId, job_url: jobUrl };
     const resp = await api("/runs", { method: "POST", body: JSON.stringify(body),
                                       headers: { "Content-Type": "application/json" } });
     runId = (await resp.json()).run_id;
@@ -192,7 +179,7 @@ function resetRunView() {
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
 }
 
-// --- Server-sent events, read with fetch so the API key can go in a header -----------------
+// --- Server-sent events, read with fetch + a stream reader ---------------------------------
 
 async function streamEvents(id) {
   try {
